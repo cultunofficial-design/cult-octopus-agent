@@ -122,11 +122,14 @@ class AIEnricher:
         niche_id: str = "ai_tech",
         story_key: str = "",
         topic_tags: Optional[List[str]] = None,
+        source_username: Optional[str] = None,
+        include_source_credit: bool = True,
     ) -> str:
         """
         Omni Blueprint Section 7 (Per-Niche Anti-Spam Copywriting Engine):
           - Sanitizes competitor handles/mentions/spam CTAs
           - Rotates across 4 natural niche-tailored follow lines hashed per post + account handle
+          - Appends clean non-spammy `via @source` credit when an external source is provided (prevents IP strikes)
           - Max 5 hashtags total: 1 destination brand tag (#{clean_handle}) + 3-4 story-specific topic tags
           - Safely clamps <= 2,150 chars preserving the trailing hashtag line
         """
@@ -191,11 +194,62 @@ class AIEnricher:
                 break
 
         hashtag_line = " ".join(chosen_tags[:5])
-        footer = f"\n\n{follow_line}\n\n{hashtag_line}"
+        credit_block = ""
+        if include_source_credit and source_username:
+            su = str(source_username).strip().lstrip("@")
+            if su and su.lower() not in ("custom", "unknown", "none", "curated_source", handle.lstrip("@").lower()):
+                credit_block = f"\n\nvia @{su}"
+        footer = f"\n\n{follow_line}{credit_block}\n\n{hashtag_line}"
         max_body = max(100, 2150 - len(footer))
         if len(clean_body) > max_body:
             clean_body = clean_body[: max_body - 1].rstrip() + "…"
         return f"{clean_body}{footer}"
+
+    @staticmethod
+    def generate_first_comment_prompt(
+        headline: str,
+        caption: str = "",
+        niche_id: str = "ai_tech",
+        account_handle: str = "",
+    ) -> str:
+        """
+        Generates a crisp, human-sounding 1-line debate/curiosity question posted as the
+        automated first comment via Meta Graph API to spark early comment velocity & DM shares.
+        Deterministic per (story, account_handle) so 10 pages never post identical comments.
+        """
+        import hashlib
+
+        text = f"{headline} {caption}".lower()
+        if any(k in text for k in ("gpt", "openai", "claude", "gemini", "llm", "model", "chatgpt")):
+            prompts = [
+                "Would you actually switch your daily AI workflow to this, or wait for real benchmarks?",
+                "Be honest — is this a genuine leap or just incremental hype?",
+                "Which model are you actually using every day right now: GPT, Claude, or Gemini?",
+                "How long until this replaces half the paid SaaS tools people use today?",
+            ]
+        elif any(k in text for k in ("robot", "humanoid", "tesla", "optimus", "chip", "nvidia", "hardware", "space")):
+            prompts = [
+                "Would you trust one of these in your home or workplace within the next 5 years?",
+                "Are we underestimating how fast hardware + AI is moving right now?",
+                "What's the first real-world job you see this hardware taking over?",
+                "Impressive engineering or slightly terrifying — where do you stand?",
+            ]
+        elif any(k in text for k in ("job", "layoff", "startup", "billion", "funding", "ceo", "sam altman", "musk")):
+            prompts = [
+                "Smart long-term bet or another overhyped tech valuation?",
+                "Which industry gets disrupted by this first over the next 12 months?",
+                "Do you think builders benefit more from this, or only Big Tech?",
+                "If you were starting an AI company today, would this help you or wipe you out?",
+            ]
+        else:
+            prompts = [
+                "Real breakthrough or overhyped demo — what's your honest take?",
+                "Would you actually use this daily if it launched tomorrow?",
+                "How big is this going to be 12 months from now?",
+                "Who else in tech needs to see this right now?",
+            ]
+        seed = int(hashlib.sha256(f"{headline[:50]}|{account_handle}|{niche_id}".encode("utf-8")).hexdigest()[:8], 16)
+        return prompts[seed % len(prompts)]
 
     def _call_gemini(self, title: str, description: str, channel: ChannelProfile) -> Dict[str, Any]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={self.api_key}"

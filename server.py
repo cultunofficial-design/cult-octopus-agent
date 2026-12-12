@@ -2118,6 +2118,60 @@ def run_tech_pod_omni_publish(req: TechPodOmniPublishRequest):
         raise HTTPException(status_code=400, detail=res.get("error", "Omni Tech Pod publish failed"))
     return {"status": "success", "omni_publish": res}
 
+@app.get("/api/growth/overview")
+def get_growth_overview(niche_id: Optional[str] = None):
+    """Returns per-page warm-up stage, health gate, active wave queue, and +6h Meta Insights winners."""
+    from storage.scheduler_db import compute_account_warmup_policy, list_post_insights, list_wave_queue
+    accs = get_all_accounts(active_only=False)
+    if niche_id:
+        accs = [a for a in accs if (a.get("niche_id") or "") == niche_id]
+    pages_summary = []
+    for a in accs:
+        pol = compute_account_warmup_policy(a)
+        pages_summary.append({
+            "id": a["id"],
+            "handle": a.get("handle"),
+            "middle_brand_name": a.get("middle_brand_name"),
+            "niche_id": a.get("niche_id"),
+            "brand_color": a.get("brand_color"),
+            "sub_angle": a.get("sub_angle") or "",
+            "warmup_mode": a.get("warmup_mode") or "auto",
+            "account_health_status": a.get("account_health_status") or "green",
+            "auto_first_comment": bool(a.get("auto_first_comment", 1)),
+            "effective_policy": pol,
+        })
+    return {
+        "status": "success",
+        "pages": pages_summary,
+        "wave_queue": list_wave_queue(niche_id=niche_id, limit=50),
+        "winners": list_post_insights(niche_id=niche_id, winners_only=True, limit=25),
+        "recent_insights": list_post_insights(niche_id=niche_id, limit=25),
+    }
+
+@app.patch("/api/accounts/{account_id}/growth")
+def update_account_growth_endpoint(account_id: str, body: Dict[str, Any]):
+    """Updates an account's warm-up mode, health status, sub-angle, accent color, or auto first-comment."""
+    from storage.db import update_account_growth_settings
+    updated = update_account_growth_settings(
+        account_id=account_id,
+        warmup_mode=body.get("warmup_mode"),
+        account_health_status=body.get("account_health_status"),
+        sub_angle=body.get("sub_angle"),
+        brand_color=body.get("brand_color"),
+        auto_first_comment=body.get("auto_first_comment"),
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"Account {account_id} not found")
+    return {"status": "success", "account": updated}
+
+@app.post("/api/growth/process-waves")
+def trigger_wave_processing(dry_run: bool = True):
+    return {"status": "success", "result": get_peak_scheduler().process_due_waves(dry_run=dry_run)}
+
+@app.post("/api/growth/evaluate-winners")
+def trigger_winner_multiplication():
+    return {"status": "success", "result": get_peak_scheduler().evaluate_winner_multiplication()}
+
 @app.get("/", response_class=HTMLResponse)
 def dashboard_ui():
     if TEMPLATE_PATH.exists():

@@ -139,6 +139,10 @@ def init_octopus_db():
         ("logo_path", "TEXT"),
         ("daily_quota", "INTEGER DEFAULT 4"),
         ("min_spacing_minutes", "INTEGER DEFAULT 180"),
+        ("warmup_mode", "TEXT DEFAULT 'auto'"),
+        ("account_health_status", "TEXT DEFAULT 'green'"),
+        ("sub_angle", "TEXT DEFAULT ''"),
+        ("auto_first_comment", "INTEGER DEFAULT 1"),
     ]:
         try:
             cursor.execute(f"ALTER TABLE accounts ADD COLUMN {col} {col_type}")
@@ -327,10 +331,14 @@ def add_or_update_account(account_data: Dict[str, Any]):
     data.setdefault("logo_path", None)
     data.setdefault("daily_quota", 4)
     data.setdefault("min_spacing_minutes", 180)
+    data.setdefault("warmup_mode", "auto")
+    data.setdefault("account_health_status", "green")
+    data.setdefault("sub_angle", "")
+    data.setdefault("auto_first_comment", 1)
     data.setdefault("is_active", 1)
     cursor.execute("""
-        INSERT INTO accounts (id, handle, display_name, niche, niche_id, ig_user_id, access_token, avatar_initials, brand_color, profile_pic_url, middle_brand_name, logo_path, daily_quota, min_spacing_minutes, is_active)
-        VALUES (:id, :handle, :display_name, :niche, :niche_id, :ig_user_id, :access_token, :avatar_initials, :brand_color, :profile_pic_url, :middle_brand_name, :logo_path, :daily_quota, :min_spacing_minutes, :is_active)
+        INSERT INTO accounts (id, handle, display_name, niche, niche_id, ig_user_id, access_token, avatar_initials, brand_color, profile_pic_url, middle_brand_name, logo_path, daily_quota, min_spacing_minutes, warmup_mode, account_health_status, sub_angle, auto_first_comment, is_active)
+        VALUES (:id, :handle, :display_name, :niche, :niche_id, :ig_user_id, :access_token, :avatar_initials, :brand_color, :profile_pic_url, :middle_brand_name, :logo_path, :daily_quota, :min_spacing_minutes, :warmup_mode, :account_health_status, :sub_angle, :auto_first_comment, :is_active)
         ON CONFLICT(id) DO UPDATE SET
             handle = excluded.handle,
             display_name = excluded.display_name,
@@ -345,10 +353,51 @@ def add_or_update_account(account_data: Dict[str, Any]):
             logo_path = COALESCE(excluded.logo_path, accounts.logo_path),
             daily_quota = COALESCE(excluded.daily_quota, accounts.daily_quota),
             min_spacing_minutes = COALESCE(excluded.min_spacing_minutes, accounts.min_spacing_minutes),
+            warmup_mode = COALESCE(NULLIF(TRIM(excluded.warmup_mode), ''), accounts.warmup_mode),
+            account_health_status = COALESCE(NULLIF(TRIM(excluded.account_health_status), ''), accounts.account_health_status),
+            sub_angle = COALESCE(excluded.sub_angle, accounts.sub_angle),
+            auto_first_comment = COALESCE(excluded.auto_first_comment, accounts.auto_first_comment),
             is_active = excluded.is_active
     """, data)
     conn.commit()
     conn.close()
+
+
+def update_account_growth_settings(
+    account_id: str,
+    warmup_mode: Optional[str] = None,
+    account_health_status: Optional[str] = None,
+    sub_angle: Optional[str] = None,
+    brand_color: Optional[str] = None,
+    auto_first_comment: Optional[int] = None,
+) -> Optional[Dict[str, Any]]:
+    """Updates growth/anti-ban fields (warm-up stage, health gate, sub-angle, accent color) for a destination page."""
+    sets = []
+    vals: List[Any] = []
+    if warmup_mode is not None and warmup_mode in ("auto", "established", "manual"):
+        sets.append("warmup_mode = ?")
+        vals.append(warmup_mode)
+    if account_health_status is not None and account_health_status in ("green", "warning", "paused"):
+        sets.append("account_health_status = ?")
+        vals.append(account_health_status)
+    if sub_angle is not None:
+        sets.append("sub_angle = ?")
+        vals.append(sub_angle.strip())
+    if brand_color is not None and brand_color.strip().startswith("#"):
+        sets.append("brand_color = ?")
+        vals.append(brand_color.strip())
+    if auto_first_comment is not None:
+        sets.append("auto_first_comment = ?")
+        vals.append(1 if auto_first_comment else 0)
+    if not sets:
+        return get_account_by_id(account_id)
+    vals.append(account_id)
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute(f"UPDATE accounts SET {', '.join(sets)} WHERE id = ?", vals)
+    conn.commit()
+    conn.close()
+    return get_account_by_id(account_id)
 
 def delete_account(account_id: str):
     conn = get_connection()

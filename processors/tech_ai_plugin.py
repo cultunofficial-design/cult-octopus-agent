@@ -129,6 +129,8 @@ class TechAINichePlugin(NichePluginBase):
             niche_id=niche_id,
             story_key=f"{source_username}:{cleaned[:60]}",
             topic_tags=topic_tags or None,
+            source_username=source_username or None,
+            include_source_credit=True,
         )
 
     def process_carousel(
@@ -207,10 +209,17 @@ class TechAINichePlugin(NichePluginBase):
                 logger.warning(f"Companion Story render skipped: {exc}")
 
         elapsed = round(time.perf_counter() - t0, 2)
+        first_comment = AIEnricher.generate_first_comment_prompt(
+            headline=str(ctx.get("hook_text") or raw_caption[:90]),
+            caption=caption,
+            niche_id=str(account.get("niche_id") or "ai_tech"),
+            account_handle=channel.handle,
+        )
         return {
             **car_res,
             "plugin_id": self.plugin_id,
             "caption": caption,
+            "first_comment": first_comment,
             "story_path": str(story_path) if story_path and Path(story_path).exists() else None,
             "edit_elapsed_s": elapsed,
         }
@@ -288,6 +297,12 @@ class TechAINichePlugin(NichePluginBase):
                     logger.warning(f"Reel Companion Story render skipped: {exc}")
 
         elapsed = round(time.perf_counter() - t0, 2)
+        first_comment = AIEnricher.generate_first_comment_prompt(
+            headline=hook_text,
+            caption=caption,
+            niche_id=str(account.get("niche_id") or "ai_tech"),
+            account_handle=channel.handle,
+        )
         return {
             "success": bool(reel_out and Path(reel_out).exists()),
             "plugin_id": self.plugin_id,
@@ -297,6 +312,7 @@ class TechAINichePlugin(NichePluginBase):
             "story_path": str(story_path) if story_path and Path(story_path).exists() else None,
             "hook_text": hook_text,
             "caption": caption,
+            "first_comment": first_comment,
             "edit_elapsed_s": elapsed,
         }
 

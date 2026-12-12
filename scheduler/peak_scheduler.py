@@ -28,7 +28,9 @@ from config import settings, ChannelProfile
 from storage.db import get_all_niches, get_niche_cluster, insert_or_update_reel
 from storage.scheduler_db import (
     assign_candidate_to_slot,
+    compute_account_warmup_policy,
     create_slot_run,
+    enqueue_wave_task,
     expire_stale_candidates,
     from_iso,
     get_candidate,
@@ -37,11 +39,17 @@ from storage.scheduler_db import (
     get_slot_content_lane,
     get_slot_run,
     get_slot_runs,
+    list_due_wave_tasks,
     list_page_schedules,
+    list_post_insights,
+    list_wave_queue,
+    mark_insight_winner_multiplied,
+    mark_wave_task,
     to_iso,
     update_candidate,
     update_slot_run,
     upsert_candidate,
+    upsert_post_insight,
     utcnow,
 )
 from processors.reel_scorer import ReelScorer, classify_content_lane
@@ -124,12 +132,27 @@ def check_ist_pre_scan_gate(
             "reason": "Off-peak gap (11:30-12:30 or 16:30-17:00 IST) — skipping scan ($0.00 spent).",
         }
 
-    # 3. Per-Account Live Spacing (>= 180 min) & 24h Quota Guard (<= 4 posts/24h default)
+    # 3. Per-Account Warm-Up Ramp, Health Gate, Live Spacing & 24h Quota Guard
     if account:
         from storage.scheduler_db import count_account_posts_since, last_post_time
         acc_id = account.get("id", "")
-        min_spacing = int(account.get("min_spacing_minutes") or DEFAULT_MIN_LIVE_SPACING_MINUTES)
-        daily_quota = int(account.get("daily_quota") or DEFAULT_SAFE_DAILY_QUOTA)
+        warmup_pol = compute_account_warmup_policy(account, now=now)
+        if not warmup_pol.get("eligible", True):
+            return {
+                "eligible": False,
+                "window": active_window,
+                "local_time_ist": local_dt.strftime("%Y-%m-%d %H:%M IST"),
+                "warmup_stage": warmup_pol.get("stage"),
+                "health_status": warmup_pol.get("health_status"),
+                "reason": warmup_pol.get("reason", "Account paused by health gate."),
+            }
+        has_explicit_warmup = bool(account.get("warmup_mode") or account.get("account_health_status"))
+        if has_explicit_warmup:
+            min_spacing = int(warmup_pol["min_spacing_minutes"])
+            daily_quota = int(warmup_pol["daily_cap"])
+        else:
+            min_spacing = int(account.get("min_spacing_minutes") or DEFAULT_MIN_LIVE_SPACING_MINUTES)
+            daily_quota = int(account.get("daily_quota") or DEFAULT_SAFE_DAILY_QUOTA)
 
         recent_timestamps: List[datetime] = []
         if live_meta_check and account.get("ig_user_id") and account.get("access_token"):
@@ -244,6 +267,80 @@ def pick_next_dual_lane_type(published_today_types: List[str]) -> str:
     return "VIDEO"
 
 
+# ---------------------------------------------------------------------------
+# Upgrade #1: 10+ Page Pool-Splitting & Wave-Staggered Distribution Engine
+# ---------------------------------------------------------------------------
+DEFAULT_MAX_PAGES_PER_POST = 2
+WAVE_MIN_GAP_MINUTES = 75
+WAVE_MAX_GAP_MINUTES = 150
+
+
+def plan_pool_split_and_waves(
+    accounts: List[Dict[str, Any]],
+    candidates: List[Dict[str, Any]],
+    max_pages_per_post: int = DEFAULT_MAX_PAGES_PER_POST,
+    wave_min_gap_min: int = WAVE_MIN_GAP_MINUTES,
+    wave_max_gap_min: int = WAVE_MAX_GAP_MINUTES,
+    now_utc: Optional[datetime] = None,
+    slot_seed: str = "",
+) -> List[Dict[str, Any]]:
+    """
+    Multi-Page Anti-Spam Pool-Splitter & Wave Staggerer:
+      - Splits N pages (e.g. 10 pages in 1 niche) into small sub-groups of at most
+        `max_pages_per_post` (default 2) and assigns DISTINCT scraped candidates from the
+        5-hour pool to each group (so 10 pages publish 5 different breaking stories instead
+        of 10 identical simultaneous copies!).
+      - Within every group sharing a candidate:
+          * Account #0 fires immediately in Wave 1 (`delay_minutes = 0`).
+          * Account #1+ fires in Wave 2+ (`delay_minutes = 75..150` deterministic randomized jitter),
+            with `reangle_hook = True`, NEVER 30-45 seconds apart.
+    """
+    if not accounts or not candidates:
+        return []
+
+    now = now_utc or utcnow()
+    cap_per_post = max(1, int(max_pages_per_post or DEFAULT_MAX_PAGES_PER_POST))
+    # Sort deterministically by (sub_angle, id) so sibling sub-angles stay cleanly grouped
+    ordered_accs = sorted(
+        accounts,
+        key=lambda a: (str(a.get("sub_angle") or ""), str(a.get("id") or "")),
+    )
+    assignments: List[Dict[str, Any]] = []
+    num_cands = len(candidates)
+
+    for chunk_idx in range(0, len(ordered_accs), cap_per_post):
+        chunk = ordered_accs[chunk_idx : chunk_idx + cap_per_post]
+        group_no = chunk_idx // cap_per_post
+        cand = candidates[group_no % num_cands]
+        cumulative_delay = 0
+        for pos_in_group, acc in enumerate(chunk):
+            if pos_in_group == 0:
+                wave_no = 1
+                delay_min = 0
+            else:
+                wave_no = pos_in_group + 1
+                seed_str = f"{slot_seed}|{cand.get('shortcode', group_no)}|{acc.get('id', pos_in_group)}"
+                seed_int = int(hashlib.sha256(seed_str.encode("utf-8")).hexdigest()[:10], 16)
+                step_gap = random.Random(seed_int).randint(wave_min_gap_min, wave_max_gap_min)
+                cumulative_delay += step_gap
+                delay_min = cumulative_delay
+            assignments.append({
+                "account_id": str(acc.get("id", "")),
+                "handle": str(acc.get("handle", "")),
+                "sub_angle": str(acc.get("sub_angle") or ""),
+                "brand_color": str(acc.get("brand_color") or ""),
+                "candidate_id": cand.get("id"),
+                "shortcode": str(cand.get("shortcode") or ""),
+                "candidate": cand,
+                "group_index": group_no,
+                "wave_number": wave_no,
+                "delay_minutes": delay_min,
+                "scheduled_for": now + timedelta(minutes=delay_min),
+                "reangle_hook": wave_no > 1,
+            })
+    return assignments
+
+
 class PeakTimeScheduler:
     def __init__(self, dry_run: Optional[bool] = None, tz_name: str = "Asia/Kolkata",
                  scorer: Optional[ReelScorer] = None, harvest_worker: Optional[HarvestWorker] = None,
@@ -301,6 +398,22 @@ class PeakTimeScheduler:
         )
         self.scheduler.add_job(self.plan_all, CronTrigger(hour=0, minute=5), id="planner:daily", replace_existing=True)
         self.scheduler.add_job(self.housekeeping, CronTrigger(hour=3, minute=0), id="housekeeping:daily", replace_existing=True)
+        # Wave-Staggered Fanout Processor (executes due Wave 2/3 tasks every 5 min inside IST peak windows)
+        self.scheduler.add_job(
+            self.process_due_waves,
+            IntervalTrigger(minutes=5),
+            id="waves:processor",
+            replace_existing=True,
+            misfire_grace_time=180,
+        )
+        # +6h Meta Insights & Winner Multiplication Evaluator (hourly)
+        self.scheduler.add_job(
+            self.evaluate_winner_multiplication,
+            IntervalTrigger(minutes=60, jitter=120),
+            id="insights:winner_multiplier",
+            replace_existing=True,
+            misfire_grace_time=600,
+        )
         self.scheduler.start()
         self.plan_all()
         logger.info(f"Peak-Time Scheduler started ({len(niches)} niches, 1 batched Apify job every {HARVEST_INTERVAL_MINUTES}m, tz={self.tz_name}, dry_run={self.dry_run}).")
@@ -837,14 +950,18 @@ class PeakTimeScheduler:
                 "account_id": acc_id,
                 "handle": acc.get("handle", f"@{acc_id}"),
                 "middle_brand_name": acc.get("middle_brand_name") or acc.get("display_name") or acc_id.upper(),
+                "brand_color": acc.get("brand_color") or "",
+                "sub_angle": acc.get("sub_angle") or "",
                 "niche_id": niche_id,
                 "shortcode": shortcode,
+                "candidate_id": candidate.get("id"),
                 "content_lane": "POST" if is_post else "REEL",
                 "output_dir": str(page_dir),
                 "slide_paths": out_slides,
                 "reel_path": out_reel,
                 "story_path": out_story,
                 "caption": final_caption,
+                "first_comment": str(edit_res.get("first_comment") or ""),
             })
 
         if not per_page_tasks:
@@ -880,10 +997,19 @@ class PeakTimeScheduler:
         payload: Dict[str, Any],
         dry_run: bool = True,
         sleep_fn=None,
+        use_wave_staggering: bool = True,
     ) -> Dict[str, Any]:
-        """Publishes sorted per-page Posts (Carousels/Photos) and Reels across all destination pages with staggered pacing."""
+        """
+        Publishes sorted per-page Posts (Carousels/Photos) and Reels with:
+          - Wave-Staggered Fanout: Wave 1 (Page 1) publishes live immediately; Wave 2+ (Pages 2..N)
+            are enqueued into `wave_queue` spaced 75-150 min apart instead of 30s simultaneous blasts.
+          - Per-Account Warm-Up Ramp & Health Gate (`account_guard`) before live publishing.
+          - Automated First-Comment Debate Trigger via official Meta Graph API (`post_first_comment`).
+          - Automatic `post_insights` registration for `+6h` Winner Multiplication.
+        """
         from publisher.meta_graph_api import MetaReelsPublisher
         from storage.db import get_account_by_id, record_broadcast_log, record_published_page_shortcode
+        from storage.scheduler_db import account_guard
 
         tasks = payload.get("tasks") or []
         reel_id = run.get("reel_id") or f"slot_{slot_run_id}"
@@ -892,6 +1018,8 @@ class PeakTimeScheduler:
         sleeper = sleep_fn or time.sleep
 
         posted = 0
+        waves_enqueued = 0
+        first_comments_posted = 0
         skipped: List[str] = []
         base_url = str(settings.PUBLIC_BASE_URL or "").rstrip("/")
 
@@ -904,10 +1032,9 @@ class PeakTimeScheduler:
             except Exception:
                 return f"{base_url}/output/{Path(local_path).name}" if base_url else f"/output/{Path(local_path).name}"
 
+        cumulative_wave_delay = 0
         for idx, t in enumerate(tasks):
             acc_id = t["account_id"]
-            if idx > 0 and not dry_run:
-                sleeper(random.randint(30, 45))
 
             if dry_run:
                 record_broadcast_log({
@@ -924,9 +1051,44 @@ class PeakTimeScheduler:
                 posted += 1
                 continue
 
+            # Upgrade #1: Enqueue Wave 2+ tasks (75-150m staggered) instead of 30-45s simultaneous blasts!
+            task_wave_no = int(t.get("wave_number") or (idx + 1))
+            task_delay_min = int(t.get("delay_minutes") or 0)
+            if use_wave_staggering and len(tasks) > 1 and (task_wave_no > 1 or (task_wave_no == 0 and idx > 0)):
+                if task_delay_min <= 0:
+                    seed_str = f"{slot_run_id}|{t.get('shortcode') or shortcode}|{acc_id}|{idx}"
+                    seed_int = int(hashlib.sha256(seed_str.encode("utf-8")).hexdigest()[:10], 16)
+                    cumulative_wave_delay += random.Random(seed_int).randint(WAVE_MIN_GAP_MINUTES, WAVE_MAX_GAP_MINUTES)
+                    task_delay_min = cumulative_wave_delay
+                wave_when = utcnow() + timedelta(minutes=task_delay_min)
+                t_sc = str(t.get("shortcode") or shortcode or f"{reel_id}_{idx}")
+                enqueue_wave_task(
+                    niche_id=niche_id,
+                    shortcode=t_sc,
+                    account_id=acc_id,
+                    scheduled_for=wave_when,
+                    wave_number=max(2, task_wave_no),
+                    slot_run_id=slot_run_id,
+                    candidate_id=t.get("candidate_id") or run.get("candidate_id"),
+                    reangle_hook=True,
+                    payload={"task": t, "reel_id": reel_id, "shortcode": t_sc},
+                )
+                waves_enqueued += 1
+                logger.info(f"[{niche_id}] Enqueued Wave {max(2, task_wave_no)} for {acc_id} (+{task_delay_min}m, shortcode={t_sc}).")
+                continue
+
+            if idx > 0 and not use_wave_staggering:
+                sleeper(random.randint(30, 45))
+
             acc = get_account_by_id(acc_id)
             if not acc or not acc.get("access_token") or not acc.get("ig_user_id"):
                 skipped.append(f"{acc_id}: missing credentials")
+                continue
+
+            # Upgrade #2: Warm-Up Ramp & Account Health Guard
+            guard_reason = account_guard(acc_id, account=acc)
+            if guard_reason:
+                skipped.append(f"{acc_id}: {guard_reason}")
                 continue
 
             pub = MetaReelsPublisher(ig_user_id=acc["ig_user_id"], access_token=acc["access_token"])
@@ -943,14 +1105,18 @@ class PeakTimeScheduler:
             if t.get("content_lane") == "POST" and len(slides) >= 2:
                 slide_urls = [_to_public_url(sp) for sp in slides]
                 res = pub.publish_carousel(slide_urls, caption=caption, story_media_url=story_url, dry_run=False)
+                m_type = "CAROUSEL_ALBUM"
             elif t.get("content_lane") == "POST" and len(slides) == 1:
                 res = pub.publish_photo(_to_public_url(slides[0]), caption=caption, story_media_url=story_url, dry_run=False)
+                m_type = "IMAGE"
             else:
                 res = pub.publish_reel(_to_public_url(reel_path), caption=caption, auto_share_to_story=bool(story_url), dry_run=False)
+                m_type = "REEL"
 
             ok = bool(res and (res.get("status") == "success" or res.get("instagram_media_id") or res.get("id")))
             media_id = (res or {}).get("instagram_media_id") or (res or {}).get("id")
             post_url = (res or {}).get("permalink") or (res or {}).get("instagram_post_url")
+            now_iso = to_iso(utcnow())
             record_broadcast_log({
                 "reel_id": reel_id,
                 "account_id": acc_id,
@@ -960,19 +1126,185 @@ class PeakTimeScheduler:
                 "instagram_media_id": str(media_id) if media_id else None,
                 "instagram_post_url": post_url,
                 "error_message": None if ok else str((res or {}).get("error") or (res or {}).get("diagnostic") or "publish failed"),
-                "published_at": to_iso(utcnow()) if ok else None,
+                "published_at": now_iso if ok else None,
             })
             if ok:
                 posted += 1
                 if shortcode:
                     record_published_page_shortcode(shortcode, acc_id, niche_id=niche_id)
+                # Upgrade #3: Automated First-Comment Debate Trigger (non-fatal)
+                fc_text = str(t.get("first_comment") or "").strip()
+                if media_id and fc_text and int(acc.get("auto_first_comment", 1)):
+                    fc_res = pub.post_first_comment(str(media_id), fc_text, dry_run=False)
+                    if fc_res.get("success"):
+                        first_comments_posted += 1
+                # Upgrade #4: Register post for +6h Meta Insights & Winner Multiplication
+                if media_id:
+                    try:
+                        upsert_post_insight({
+                            "media_id": str(media_id),
+                            "account_id": acc_id,
+                            "niche_id": niche_id,
+                            "candidate_id": t.get("candidate_id") or run.get("candidate_id"),
+                            "shortcode": shortcode,
+                            "media_type": m_type,
+                            "published_at": now_iso,
+                        })
+                    except Exception as ins_err:
+                        logger.debug(f"Insight registration skipped for {media_id}: {ins_err}")
             else:
                 skipped.append(f"{acc_id}: publish failed")
 
         return {
             "successful_posts_count": posted,
+            "waves_enqueued": waves_enqueued,
+            "first_comments_posted": first_comments_posted,
             "skipped_accounts": skipped,
             "total_tasks": len(tasks),
+        }
+
+    # ------------------------------------------------------------------ Wave Queue & +6h Winner Multiplication
+    def process_due_waves(self, now: Optional[datetime] = None, dry_run: Optional[bool] = None) -> Dict[str, Any]:
+        """
+        Executes due Wave 2 (staggered 75-150m) and Wave 3 (+6h/+24h Winner Multiplication) tasks
+        strictly inside active IST peak windows and respecting per-page warm-up guards.
+        """
+        now = now or utcnow()
+        use_dry = self.dry_run if dry_run is None else bool(dry_run)
+        gate = check_ist_pre_scan_gate(now_utc=now, tz_name=self.tz_name, live_meta_check=False)
+        if not gate.get("eligible") and not use_dry:
+            return {"processed": 0, "skipped_reason": gate.get("reason")}
+
+        due = list_due_wave_tasks(now=now, limit=15)
+        executed = 0
+        failed = 0
+        for wtask in due:
+            wt_id = int(wtask["id"])
+            pl = wtask.get("payload") or {}
+            single_task = pl.get("task")
+            # Wave 3 Winner Multiplication tasks render fresh on-the-fly for their target page
+            if not single_task and wtask.get("candidate_id"):
+                cand = get_candidate(int(wtask["candidate_id"]))
+                if cand:
+                    cluster = get_niche_cluster(wtask["niche_id"])
+                    mp = self.prepare_plugin_multipage_tasks(
+                        slot_run_id=int(wtask.get("slot_run_id") or 0),
+                        candidate=cand,
+                        cluster=cluster,
+                        account_ids=[wtask["account_id"]],
+                    )
+                    if mp.get("success") and mp.get("tasks"):
+                        single_task = mp["tasks"][0]
+            if not single_task:
+                mark_wave_task(wt_id, "SKIPPED", error="missing prepared task payload")
+                continue
+            try:
+                res = self.execute_plugin_multipage_publish(
+                    slot_run_id=int(wtask.get("slot_run_id") or 0),
+                    run={"niche_id": wtask["niche_id"], "reel_id": pl.get("reel_id") or f"wave_{wt_id}", "candidate_id": wtask.get("candidate_id")},
+                    payload={"shortcode": wtask["shortcode"], "tasks": [single_task]},
+                    dry_run=use_dry,
+                    use_wave_staggering=False,
+                )
+                if res.get("successful_posts_count", 0) > 0:
+                    mark_wave_task(wt_id, "PUBLISHED")
+                    executed += 1
+                else:
+                    mark_wave_task(wt_id, "SKIPPED", error="; ".join(res.get("skipped_accounts") or ["skipped"]))
+            except Exception as exc:
+                mark_wave_task(wt_id, "FAILED", error=str(exc))
+                failed += 1
+        return {"due": len(due), "executed": executed, "failed": failed}
+
+    def evaluate_winner_multiplication(
+        self,
+        now: Optional[datetime] = None,
+        min_age_hours: float = 6.0,
+        max_age_hours: float = 48.0,
+        insights_fetcher: Optional[Callable[[Dict[str, Any], str, str], Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Upgrade #4: +6h Meta Insights Evaluator & Winner Multiplication Engine.
+          1. Pulls Meta Insights (`reach`, `shares`, `saved`, `likes`, `comments`) for posts aged 6..48h.
+          2. Identifies PROVEN WINNERS (`sends_per_reach >= 1.0%` OR `saves_per_reach >= 2.0%` OR `virality_score >= 6.5`).
+          3. Automatically enqueues staggered Wave 3 tasks (`+2h..+24h`) onto remaining unpublished active
+             pages in the same niche with `reangle_hook = True`, so winning stories compound safely!
+        """
+        from publisher.meta_graph_api import MetaReelsPublisher
+        from storage.db import filter_unpublished_accounts_for_shortcode, get_account_by_id
+
+        now = now or utcnow()
+        rows = list_post_insights(limit=100)
+        checked = 0
+        winners_found = 0
+        wave3_enqueued = 0
+
+        for row in rows:
+            if int(row.get("winner_multiplied") or 0) == 1:
+                continue
+            pub_dt = from_iso(row.get("published_at"))
+            if pub_dt:
+                age_h = (now - pub_dt).total_seconds() / 3600.0
+                if age_h < min_age_hours or age_h > max_age_hours:
+                    continue
+
+            acc = get_account_by_id(row["account_id"])
+            if insights_fetcher is not None:
+                metrics = insights_fetcher(acc or {}, row["media_id"], row.get("media_type", "REEL"))
+            else:
+                if not acc or not acc.get("access_token") or not acc.get("ig_user_id"):
+                    continue
+                pub = MetaReelsPublisher(acc["ig_user_id"], acc["access_token"])
+                metrics = pub.fetch_media_insights(row["media_id"], media_type=row.get("media_type", "REEL"))
+
+            if not metrics or not metrics.get("success", True):
+                continue
+
+            updated = upsert_post_insight({**row, **metrics})
+            checked += 1
+
+            if int(updated.get("is_winner") or 0) == 1 and int(updated.get("winner_multiplied") or 0) == 0:
+                winners_found += 1
+                niche_id = updated.get("niche_id") or row.get("niche_id") or ""
+                shortcode = updated.get("shortcode") or row.get("shortcode") or ""
+                if not niche_id or not shortcode:
+                    continue
+                cluster = get_niche_cluster(niche_id)
+                active_accs = [
+                    a for a in (cluster.get("accounts") or [])
+                    if a.get("is_active", 1) and a["id"] != row["account_id"]
+                ]
+                dedup = filter_unpublished_accounts_for_shortcode(shortcode, active_accs)
+                eligible_targets = dedup.get("eligible") or []
+                for idx_w, target_acc in enumerate(eligible_targets):
+                    pol = compute_account_warmup_policy(target_acc, now=now)
+                    if not pol.get("eligible"):
+                        continue
+                    # Stagger Wave 3 across remaining pages over +2h .. +24h
+                    delay_h = min(24.0, 2.0 + idx_w * 3.0)
+                    enqueue_wave_task(
+                        niche_id=niche_id,
+                        shortcode=shortcode,
+                        account_id=target_acc["id"],
+                        scheduled_for=now + timedelta(hours=delay_h),
+                        wave_number=3,
+                        candidate_id=updated.get("candidate_id"),
+                        reangle_hook=True,
+                        payload={
+                            "winner_source_media_id": updated["media_id"],
+                            "winner_virality_score": updated.get("virality_score", 0.0),
+                            "shortcode": shortcode,
+                            "niche_id": niche_id,
+                            "account_id": target_acc["id"],
+                        },
+                    )
+                    wave3_enqueued += 1
+                mark_insight_winner_multiplied(updated["media_id"])
+
+        return {
+            "checked": checked,
+            "winners_found": winners_found,
+            "wave3_enqueued": wave3_enqueued,
         }
 
     # ------------------------------------------------------------------ prepare (T-30)
@@ -1023,6 +1355,76 @@ class PeakTimeScheduler:
 
             from processors.niche_plugin_base import get_niche_plugin
             niche_plugin = get_niche_plugin(niche_id)
+
+            # Upgrade #1: Pool-Splitting across 3..10+ pages (assigns DISTINCT stories to 2-page sub-groups!)
+            if (
+                self._media_builder is None
+                and niche_plugin is not None
+                and not run.get("candidate_id")
+                and len(account_ids) > DEFAULT_MAX_PAGES_PER_POST
+                and len(ranked) >= 2
+            ):
+                active_acc_objs = [a for a in (cluster.get("accounts") or []) if a["id"] in set(account_ids)]
+                split_plan = plan_pool_split_and_waves(
+                    accounts=active_acc_objs,
+                    candidates=ranked,
+                    max_pages_per_post=DEFAULT_MAX_PAGES_PER_POST,
+                    now_utc=now,
+                    slot_seed=f"{niche_id}|{run.get('slot_date')}|{run.get('slot_time')}",
+                )
+                grouped_by_cand: Dict[int, List[Dict[str, Any]]] = {}
+                for item in split_plan:
+                    cid = int(item["candidate"]["id"])
+                    grouped_by_cand.setdefault(cid, []).append(item)
+
+                combined_tasks: List[Dict[str, Any]] = []
+                primary_cand = None
+                primary_mp = None
+                for cid, group_items in grouped_by_cand.items():
+                    cand_g = group_items[0]["candidate"]
+                    g_acc_ids = [gi["account_id"] for gi in group_items]
+                    wave_lookup = {gi["account_id"]: gi for gi in group_items}
+                    try:
+                        mp_g = self.prepare_plugin_multipage_tasks(slot_run_id, cand_g, cluster, g_acc_ids)
+                    except Exception as e:
+                        logger.warning(f"[{niche_id}] pool-split candidate {cid} failed: {e}")
+                        continue
+                    if not mp_g.get("success"):
+                        continue
+                    update_candidate(cid, {"status": "RENDERED", "selected_for_slot": slot_run_id})
+                    if primary_cand is None:
+                        primary_cand = cand_g
+                        primary_mp = mp_g
+                    for t_item in mp_g.get("tasks") or []:
+                        w_info = wave_lookup.get(t_item["account_id"], {})
+                        t_item["wave_number"] = int(w_info.get("wave_number", 1))
+                        t_item["delay_minutes"] = int(w_info.get("delay_minutes", 0))
+                        combined_tasks.append(t_item)
+
+                if combined_tasks and primary_cand and primary_mp:
+                    status = "APPROVED"
+                    tg = self.telegram
+                    if sched.get("approval_mode") == "telegram_timeout" and tg and tg.is_configured():
+                        status = "AWAITING_APPROVAL"
+                    update_slot_run(slot_run_id, {
+                        "status": status,
+                        "candidate_id": primary_cand["id"],
+                        "reel_id": primary_mp["reel_id"],
+                        "accounts_total": len(combined_tasks),
+                        "prepared_payload": {
+                            "execution_mode": "plugin_multipage",
+                            "pool_split": True,
+                            "content_lane": primary_mp["content_lane"],
+                            "shortcode": primary_mp["shortcode"],
+                            "tasks": combined_tasks,
+                            "evergreen": bool(primary_cand.get("evergreen")),
+                        },
+                    })
+                    logger.info(
+                        f"[{niche_id}] Pool-split slot {run['slot_time']}: {len(grouped_by_cand)} distinct stories "
+                        f"assigned across {len(combined_tasks)} page(s)."
+                    )
+                    return get_slot_run(slot_run_id)
 
             for cand in ranked:
                 update_candidate(cand["id"], {"status": "SELECTED", "selected_for_slot": slot_run_id})

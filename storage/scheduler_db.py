@@ -184,6 +184,55 @@ def init_scheduler_tables() -> None:
         cur.execute("ALTER TABLE slot_runs ADD COLUMN target_account_id TEXT")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_slot_runs_sched ON slot_runs(scheduled_for, status)")
 
+    # Wave-Staggered Multi-Page Queue (75-150m Wave 2 + 24h Winner Multiplication Wave 3)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS wave_queue (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            niche_id TEXT NOT NULL,
+            slot_run_id INTEGER,
+            candidate_id INTEGER,
+            shortcode TEXT NOT NULL,
+            account_id TEXT NOT NULL,
+            wave_number INTEGER DEFAULT 2,
+            scheduled_for TEXT NOT NULL,
+            reangle_hook INTEGER DEFAULT 1,
+            payload_json TEXT,
+            status TEXT DEFAULT 'PENDING',
+            error TEXT,
+            created_at TEXT,
+            executed_at TEXT,
+            UNIQUE(shortcode, account_id)
+        )
+    """)
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_wave_queue_due ON wave_queue(status, scheduled_for)")
+
+    # Meta Graph API +6h/+24h Post Insights & Winner Multiplication Tracker
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS growth_post_insights (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            media_id TEXT UNIQUE NOT NULL,
+            account_id TEXT NOT NULL,
+            niche_id TEXT NOT NULL,
+            candidate_id INTEGER,
+            shortcode TEXT DEFAULT '',
+            media_type TEXT DEFAULT 'REEL',
+            published_at TEXT,
+            reach INTEGER DEFAULT 0,
+            shares INTEGER DEFAULT 0,
+            saved INTEGER DEFAULT 0,
+            likes INTEGER DEFAULT 0,
+            comments INTEGER DEFAULT 0,
+            total_interactions INTEGER DEFAULT 0,
+            sends_per_reach REAL DEFAULT 0,
+            saves_per_reach REAL DEFAULT 0,
+            virality_score REAL DEFAULT 0,
+            is_winner INTEGER DEFAULT 0,
+            winner_multiplied INTEGER DEFAULT 0,
+            checked_at TEXT
+        )
+    """)
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_growth_insights_niche_winner ON growth_post_insights(niche_id, is_winner, winner_multiplied)")
+
     conn.commit()
     conn.close()
 
@@ -579,12 +628,318 @@ def last_post_time(account_id: str) -> Optional[datetime]:
     return max(times) if times else None
 
 
-def account_guard(account_id: str, now: Optional[datetime] = None) -> Optional[str]:
-    """Returns a skip reason if the account must NOT post right now, else None."""
+def compute_account_warmup_policy(account: Optional[Dict[str, Any]], now: Optional[datetime] = None) -> Dict[str, Any]:
+    """
+    Automatic Per-Page Warm-Up Ramp & Account Health Gate (Octopus 10+ Page Growth Blueprint):
+      - Health 'paused'  -> 0 posts/day (blocked)
+      - Health 'warning' -> 2 posts/day, min gap 240 min
+      - warmup_mode == 'established' or 'manual' -> uses account daily_quota / min_spacing_minutes
+      - warmup_mode == 'auto':
+          * Days 0-7   ('stage1_new'):     2 posts/day, min gap 300 min (5h)
+          * Days 8-14  ('stage2_warming'): 4 posts/day, min gap 180 min (3h)
+          * Days 15-30 ('stage3_growth'):  6 posts/day, min gap 120 min (2h)
+          * Days 31+   ('stage4_established'): up to configured daily_quota (max 12/day), min gap 60 min
+    """
     now = now or utcnow()
-    if count_account_posts_since(account_id, now - timedelta(hours=24)) >= MAX_POSTS_PER_ACCOUNT_PER_DAY:
-        return f"daily cap reached ({MAX_POSTS_PER_ACCOUNT_PER_DAY}/24h)"
+    acc = account or {}
+    health = str(acc.get("account_health_status") or "green").strip().lower()
+    if health == "paused":
+        return {
+            "eligible": False,
+            "stage": "health_paused",
+            "health_status": "paused",
+            "daily_cap": 0,
+            "min_spacing_minutes": 1440,
+            "age_days": 0,
+            "reason": "Account health status is PAUSED (check Instagram Settings -> Account Status).",
+        }
+    if health == "warning":
+        return {
+            "eligible": True,
+            "stage": "health_warning",
+            "health_status": "warning",
+            "daily_cap": 2,
+            "min_spacing_minutes": 240,
+            "age_days": 0,
+            "reason": "Account health WARNING: throttled to 2/day with 4h spacing.",
+        }
+
+    configured_cap = min(MAX_POSTS_PER_ACCOUNT_PER_DAY, max(1, int(acc.get("daily_quota") or MAX_POSTS_PER_ACCOUNT_PER_DAY)))
+    configured_gap = max(15, int(acc.get("min_spacing_minutes") or int(MIN_GAP_BETWEEN_POSTS_HOURS * 60)))
+    mode = str(acc.get("warmup_mode") or "auto").strip().lower()
+
+    created_raw = acc.get("created_at")
+    created_dt = from_iso(str(created_raw)) if created_raw else None
+    age_days = max(0, int((now - created_dt).total_seconds() // 86400)) if created_dt else 31
+
+    if mode in ("established", "manual") or created_dt is None:
+        return {
+            "eligible": True,
+            "stage": "stage4_established",
+            "health_status": "green",
+            "daily_cap": configured_cap,
+            "min_spacing_minutes": configured_gap,
+            "age_days": age_days,
+            "reason": f"Established/manual mode ({configured_cap}/day, {configured_gap}m gap).",
+        }
+
+    if age_days <= 7:
+        return {
+            "eligible": True,
+            "stage": "stage1_new",
+            "health_status": "green",
+            "daily_cap": min(2, configured_cap),
+            "min_spacing_minutes": max(300, configured_gap),
+            "age_days": age_days,
+            "allowed_slots": ["12:40", "18:15"],
+            "reason": f"Stage 1 New-Page Warm-Up (day {age_days}/7 -> 2/day, 5h gap).",
+        }
+    if age_days <= 14:
+        return {
+            "eligible": True,
+            "stage": "stage2_warming",
+            "health_status": "green",
+            "daily_cap": min(4, configured_cap),
+            "min_spacing_minutes": max(180, configured_gap),
+            "age_days": age_days,
+            "allowed_slots": ["09:55", "13:50", "17:15", "20:15"],
+            "reason": f"Stage 2 Warming (day {age_days}/14 -> 4/day, 3h gap).",
+        }
+    if age_days <= 30:
+        return {
+            "eligible": True,
+            "stage": "stage3_growth",
+            "health_status": "green",
+            "daily_cap": min(6, configured_cap),
+            "min_spacing_minutes": max(120, configured_gap),
+            "age_days": age_days,
+            "allowed_slots": ["08:45", "11:05", "13:50", "16:10", "18:15", "20:15"],
+            "reason": f"Stage 3 Growth (day {age_days}/30 -> 6/day, 2h gap).",
+        }
+    return {
+        "eligible": True,
+        "stage": "stage4_established",
+        "health_status": "green",
+        "daily_cap": configured_cap,
+        "min_spacing_minutes": min(configured_gap, 180) if configured_cap >= 8 else configured_gap,
+        "age_days": age_days,
+        "reason": f"Stage 4 Established (day {age_days} -> {configured_cap}/day).",
+    }
+
+
+def account_guard(account_id: str, now: Optional[datetime] = None, account: Optional[Dict[str, Any]] = None) -> Optional[str]:
+    """Returns a skip reason if the account must NOT post right now (enforcing warm-up & health gates), else None."""
+    now = now or utcnow()
+    if account is None:
+        try:
+            from storage.db import get_account_by_id
+            account = get_account_by_id(account_id)
+        except Exception:
+            account = None
+    if account and (account.get("account_health_status") or account.get("warmup_mode")):
+        pol = compute_account_warmup_policy(account, now=now)
+        if not pol["eligible"]:
+            return pol["reason"]
+        cap = int(pol["daily_cap"])
+        min_gap_min = int(pol["min_spacing_minutes"])
+    else:
+        cap = MAX_POSTS_PER_ACCOUNT_PER_DAY
+        min_gap_min = int(MIN_GAP_BETWEEN_POSTS_HOURS * 60)
+
+    if count_account_posts_since(account_id, now - timedelta(hours=24)) >= cap:
+        return f"daily cap reached ({cap}/24h)"
     last = last_post_time(account_id)
-    if last and (now - last) < timedelta(hours=MIN_GAP_BETWEEN_POSTS_HOURS):
-        return f"last post {int((now - last).total_seconds() // 60)} min ago (< {MIN_GAP_BETWEEN_POSTS_HOURS}h gap)"
+    if last and (now - last).total_seconds() < min_gap_min * 60:
+        return f"last post {int((now - last).total_seconds() // 60)} min ago (< {min_gap_min}m gap)"
     return None
+
+
+# ---------------------------------------------------------------------------
+# Wave-Staggered Queue (Wave 2: 75-150m staggered | Wave 3: +6h/+24h Winner Multiplication)
+# ---------------------------------------------------------------------------
+def enqueue_wave_task(
+    niche_id: str,
+    shortcode: str,
+    account_id: str,
+    scheduled_for: datetime,
+    wave_number: int = 2,
+    slot_run_id: Optional[int] = None,
+    candidate_id: Optional[int] = None,
+    reangle_hook: bool = True,
+    payload: Optional[Dict[str, Any]] = None,
+) -> Optional[int]:
+    """Idempotently enqueues a staggered Wave 2/3 task for (shortcode, account_id)."""
+    now_iso = to_iso(utcnow())
+    sched_iso = to_iso(scheduled_for)
+    payload_str = json.dumps(payload or {})
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute(
+        """
+        INSERT OR IGNORE INTO wave_queue
+            (niche_id, slot_run_id, candidate_id, shortcode, account_id, wave_number,
+             scheduled_for, reangle_hook, payload_json, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)
+        """,
+        (
+            niche_id,
+            slot_run_id,
+            candidate_id,
+            shortcode,
+            account_id,
+            int(wave_number),
+            sched_iso,
+            1 if reangle_hook else 0,
+            payload_str,
+            now_iso,
+        ),
+    )
+    row = cur.execute(
+        "SELECT id FROM wave_queue WHERE shortcode = ? AND account_id = ?",
+        (shortcode, account_id),
+    ).fetchone()
+    conn.commit()
+    conn.close()
+    return int(row[0]) if row else None
+
+
+def list_due_wave_tasks(now: Optional[datetime] = None, limit: int = 25) -> List[Dict[str, Any]]:
+    now_iso = to_iso(now or utcnow())
+    conn = get_connection()
+    rows = conn.execute(
+        """
+        SELECT * FROM wave_queue
+         WHERE status = 'PENDING' AND scheduled_for <= ?
+         ORDER BY scheduled_for ASC
+         LIMIT ?
+        """,
+        (now_iso, limit),
+    ).fetchall()
+    conn.close()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["payload"] = json.loads(d.get("payload_json") or "{}")
+        except Exception:
+            d["payload"] = {}
+        out.append(d)
+    return out
+
+
+def list_wave_queue(niche_id: Optional[str] = None, status: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
+    q = "SELECT * FROM wave_queue WHERE 1=1"
+    params: List[Any] = []
+    if niche_id:
+        q += " AND niche_id = ?"
+        params.append(niche_id)
+    if status:
+        q += " AND status = ?"
+        params.append(status)
+    q += " ORDER BY scheduled_for ASC LIMIT ?"
+    params.append(limit)
+    conn = get_connection()
+    rows = conn.execute(q, params).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def mark_wave_task(task_id: int, status: str, error: Optional[str] = None) -> None:
+    conn = get_connection()
+    conn.execute(
+        "UPDATE wave_queue SET status = ?, error = ?, executed_at = ? WHERE id = ?",
+        (status, error, to_iso(utcnow()), task_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Meta Graph API +6h Post Insights & Winner Multiplication
+# ---------------------------------------------------------------------------
+def upsert_post_insight(record: Dict[str, Any]) -> Dict[str, Any]:
+    now_iso = to_iso(utcnow())
+    reach = max(0, int(record.get("reach") or 0))
+    shares = max(0, int(record.get("shares") or 0))
+    saved = max(0, int(record.get("saved") or 0))
+    likes = max(0, int(record.get("likes") or 0))
+    comments = max(0, int(record.get("comments") or 0))
+    total_int = max(0, int(record.get("total_interactions") or (shares + saved + likes + comments)))
+    sends_rate = round(shares / reach, 5) if reach > 0 else 0.0
+    saves_rate = round(saved / reach, 5) if reach > 0 else 0.0
+    likes_rate = round(likes / reach, 5) if reach > 0 else 0.0
+    # Mosseri weighting: Sends/Reach (3x) + Saves/Reach (2x) + Likes/Reach (1x)
+    virality_score = round((sends_rate * 3.0 + saves_rate * 2.0 + likes_rate) * 100.0, 3)
+    # Proven Winner rule: >= 1.0% DM sends per reach OR >= 2.0% saves per reach (with >= 200 reach)
+    is_winner = 1 if (record.get("is_winner") or (reach >= 200 and (sends_rate >= 0.010 or saves_rate >= 0.020 or virality_score >= 6.5))) else 0
+
+    conn = get_connection()
+    conn.execute(
+        """
+        INSERT INTO growth_post_insights
+            (media_id, account_id, niche_id, candidate_id, shortcode, media_type, published_at,
+             reach, shares, saved, likes, comments, total_interactions,
+             sends_per_reach, saves_per_reach, virality_score, is_winner, winner_multiplied, checked_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, 0), ?)
+        ON CONFLICT(media_id) DO UPDATE SET
+            reach = excluded.reach,
+            shares = excluded.shares,
+            saved = excluded.saved,
+            likes = excluded.likes,
+            comments = excluded.comments,
+            total_interactions = excluded.total_interactions,
+            sends_per_reach = excluded.sends_per_reach,
+            saves_per_reach = excluded.saves_per_reach,
+            virality_score = excluded.virality_score,
+            is_winner = MAX(growth_post_insights.is_winner, excluded.is_winner),
+            checked_at = excluded.checked_at
+        """,
+        (
+            str(record["media_id"]),
+            str(record.get("account_id") or ""),
+            str(record.get("niche_id") or ""),
+            record.get("candidate_id"),
+            str(record.get("shortcode") or ""),
+            str(record.get("media_type") or "REEL"),
+            record.get("published_at") or now_iso,
+            reach,
+            shares,
+            saved,
+            likes,
+            comments,
+            total_int,
+            sends_rate,
+            saves_rate,
+            virality_score,
+            is_winner,
+            int(record.get("winner_multiplied") or 0),
+            now_iso,
+        ),
+    )
+    row = conn.execute("SELECT * FROM growth_post_insights WHERE media_id = ?", (str(record["media_id"]),)).fetchone()
+    conn.commit()
+    conn.close()
+    return dict(row) if row else {}
+
+
+def list_post_insights(niche_id: Optional[str] = None, winners_only: bool = False, limit: int = 50) -> List[Dict[str, Any]]:
+    q = "SELECT * FROM growth_post_insights WHERE 1=1"
+    params: List[Any] = []
+    if niche_id:
+        q += " AND niche_id = ?"
+        params.append(niche_id)
+    if winners_only:
+        q += " AND is_winner = 1"
+    q += " ORDER BY virality_score DESC, checked_at DESC LIMIT ?"
+    params.append(limit)
+    conn = get_connection()
+    rows = conn.execute(q, params).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def mark_insight_winner_multiplied(media_id: str) -> None:
+    conn = get_connection()
+    conn.execute("UPDATE growth_post_insights SET winner_multiplied = 1 WHERE media_id = ?", (str(media_id),))
+    conn.commit()
+    conn.close()

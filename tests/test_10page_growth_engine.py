@@ -1,0 +1,270 @@
+"""
+Comprehensive verification tests for all 5 Octopus 10+ Page Growth & Anti-Ban Upgrades:
+  1. Pool-Splitting & Wave-Staggered Fanout (10 pages -> 5 distinct stories, 75-150m Wave 2)
+  2. Automatic Per-Page Warm-Up Ramp & Account Health Gate (2 -> 4 -> 6 -> 12/day)
+  3. Automated First-Comment Debate Trigger (official Meta Graph API + topic rotation)
+  4. +6h Meta Insights Fetcher & Winner Multiplication (Wave 3 auto-enqueue onto unpublished pages)
+  5. Per-Page Sub-Angle Accent Color Override & Clean Source Attribution (`via @handle`)
+"""
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import numpy as np
+from PIL import Image
+
+from processors.ai_enricher import AIEnricher
+from publisher.meta_graph_api import MetaReelsPublisher
+from renderers.carousel_brand_swapper import CarouselBrandSwapper
+from renderers.niche_templates import get_template_for_niche
+from scheduler.peak_scheduler import (
+    PeakTimeScheduler,
+    WAVE_MAX_GAP_MINUTES,
+    WAVE_MIN_GAP_MINUTES,
+    check_ist_pre_scan_gate,
+    plan_pool_split_and_waves,
+)
+from storage.db import add_or_update_account, init_octopus_db, update_account_growth_settings
+from storage.scheduler_db import (
+    compute_account_warmup_policy,
+    list_post_insights,
+    list_wave_queue,
+    to_iso,
+    upsert_post_insight,
+)
+
+
+def _setup_isolated_db(tmp_path, monkeypatch):
+    import storage.db as db_mod
+    monkeypatch.setattr(db_mod, "DB_PATH", tmp_path / "growth_test.db")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    init_octopus_db()
+
+
+def test_upgrade1_pool_splitting_10_pages_5_stories_and_wave_staggering():
+    """10 pages + 5 scraped stories -> 5 distinct stories across 2-page pods with 75-150m Wave 2 jitter."""
+    sub_angles = ["breaking_ai", "ai_tools", "robotics", "startups", "tech_clips"]
+    colors = ["#CCFF00", "#00E5FF", "#FF6B00", "#A855F7", "#FFD600"]
+    accounts = [
+        {
+            "id": f"tech_p{i:02d}",
+            "handle": f"@tech_page_{i:02d}",
+            "sub_angle": sub_angles[i // 2],
+            "brand_color": colors[i // 2],
+        }
+        for i in range(10)
+    ]
+    candidates = [
+        {"id": 100 + j, "shortcode": f"SC_STORY_{j}", "permalink": f"https://instagram.com/p/SC_STORY_{j}/"}
+        for j in range(5)
+    ]
+    now = datetime(2026, 12, 12, 13, 0, tzinfo=timezone.utc)
+    plan = plan_pool_split_and_waves(accounts, candidates, max_pages_per_post=2, now_utc=now, slot_seed="ai_tech|2026-12-12|18:15")
+
+    assert len(plan) == 10
+    wave1 = [p for p in plan if p["wave_number"] == 1]
+    wave2 = [p for p in plan if p["wave_number"] == 2]
+    assert len(wave1) == 5
+    assert len(wave2) == 5
+    # Wave 1 fires 5 DIFFERENT stories simultaneously (ZERO duplicates across Wave 1!)
+    assert len({p["shortcode"] for p in wave1}) == 5
+    assert all(p["delay_minutes"] == 0 and not p["reangle_hook"] for p in wave1)
+    # Wave 2 fires 75..150 minutes later with re-angled hooks
+    for p in wave2:
+        assert WAVE_MIN_GAP_MINUTES <= p["delay_minutes"] <= WAVE_MAX_GAP_MINUTES
+        assert p["reangle_hook"] is True
+        assert p["scheduled_for"] == now + timedelta(minutes=p["delay_minutes"])
+
+
+def test_upgrade2_automatic_warmup_ramp_and_health_gate():
+    """Verifies automatic age-based ramp (2 -> 4 -> 6 -> 12/day) and warning/paused health gates."""
+    now = datetime(2026, 12, 12, 8, 30, tzinfo=timezone.utc)  # 14:00 IST (active peak window)
+
+    p_new = compute_account_warmup_policy(
+        {"id": "p_new", "warmup_mode": "auto", "daily_quota": 12, "min_spacing_minutes": 60, "created_at": to_iso(now - timedelta(days=2))},
+        now=now,
+    )
+    assert p_new["stage"] == "stage1_new" and p_new["daily_cap"] == 2 and p_new["min_spacing_minutes"] >= 300
+
+    p_warm = compute_account_warmup_policy(
+        {"id": "p_warm", "warmup_mode": "auto", "daily_quota": 12, "min_spacing_minutes": 60, "created_at": to_iso(now - timedelta(days=10))},
+        now=now,
+    )
+    assert p_warm["stage"] == "stage2_warming" and p_warm["daily_cap"] == 4 and p_warm["min_spacing_minutes"] >= 180
+
+    p_grow = compute_account_warmup_policy(
+        {"id": "p_grow", "warmup_mode": "auto", "daily_quota": 12, "min_spacing_minutes": 60, "created_at": to_iso(now - timedelta(days=20))},
+        now=now,
+    )
+    assert p_grow["stage"] == "stage3_growth" and p_grow["daily_cap"] == 6 and p_grow["min_spacing_minutes"] >= 120
+
+    p_est = compute_account_warmup_policy(
+        {"id": "p_est", "warmup_mode": "established", "daily_quota": 10, "min_spacing_minutes": 60, "created_at": to_iso(now - timedelta(days=1))},
+        now=now,
+    )
+    assert p_est["stage"] == "stage4_established" and p_est["daily_cap"] == 10
+
+    p_warn = compute_account_warmup_policy({"id": "p_warn", "account_health_status": "warning", "daily_quota": 12}, now=now)
+    assert p_warn["eligible"] is True and p_warn["daily_cap"] == 2 and p_warn["min_spacing_minutes"] == 240
+
+    gate_paused = check_ist_pre_scan_gate(
+        account={"id": "p_pause", "account_health_status": "paused"},
+        now_utc=now,
+        live_meta_check=False,
+    )
+    assert gate_paused["eligible"] is False
+    assert "paused" in gate_paused["reason"].lower()
+
+
+def test_upgrade3_first_comment_generator_and_meta_api():
+    """Verifies topic-aware first-comment debate trigger and official Meta Graph API call."""
+    c1 = AIEnricher.generate_first_comment_prompt("OpenAI GPT-7 teased by Sam Altman", "", "ai_tech", "@cult_information")
+    c2 = AIEnricher.generate_first_comment_prompt("Tesla Optimus humanoid robot factory test", "", "ai_tech", "@nova.signal")
+    assert c1 and "?" in c1
+    assert c2 and "?" in c2
+    assert c1 != c2
+
+    pub = MetaReelsPublisher(ig_user_id="178414000001", access_token="EAAG_TEST_TOKEN")
+    mock_resp = MagicMock(status_code=200)
+    mock_resp.json.return_value = {"id": "180999888777"}
+    with patch("publisher.meta_graph_api.requests.post", return_value=mock_resp) as m_post:
+        res = pub.post_first_comment("179000111222", c1, dry_run=False)
+    assert res["success"] is True
+    assert res["comment_id"] == "180999888777"
+    assert "/179000111222/comments" in m_post.call_args[0][0]
+
+
+def test_upgrade4_wave_staggering_first_comment_and_winner_multiplication(tmp_path, monkeypatch):
+    """
+    End-to-end test:
+      - Live 2-page publish fires Page 1 immediately (+ first comment + insights row) and enqueues Page 2 into Wave 2.
+      - +6h Winner Multiplication detects Page 1's viral metrics (1.8% sends/reach) and enqueues Wave 3 onto Page 3!
+      - Skips paused Page 4 automatically.
+    """
+    _setup_isolated_db(tmp_path, monkeypatch)
+    for aid, handle, color, health in [
+        ("p1_hero", "@cult_information", "#CCFF00", "green"),
+        ("p2_wave2", "@nova.signal", "#00E5FF", "green"),
+        ("p3_winner", "@tech.pulse", "#FF6B00", "green"),
+        ("p4_paused", "@paused.page", "#A855F7", "paused"),
+    ]:
+        add_or_update_account({
+            "id": aid,
+            "handle": handle,
+            "display_name": aid.upper(),
+            "niche": "AI & Tech",
+            "niche_id": "ai_tech",
+            "ig_user_id": f"178414000{aid}",
+            "access_token": f"EAAG_LIVE_TEST_TOKEN_VALID_{aid}_999999",
+            "brand_color": color,
+            "warmup_mode": "established",
+            "account_health_status": health,
+            "daily_quota": 8,
+            "min_spacing_minutes": 60,
+        })
+
+    sched = PeakTimeScheduler(dry_run=False)
+    tasks = [
+        {
+            "account_id": "p1_hero",
+            "handle": "@cult_information",
+            "shortcode": "WIN_SC_99",
+            "candidate_id": 77,
+            "content_lane": "REEL",
+            "reel_path": str(tmp_path / "r1.mp4"),
+            "caption": "GPT-7 breaking update",
+            "first_comment": "Would you switch your daily AI workflow to this?",
+        },
+        {
+            "account_id": "p2_wave2",
+            "handle": "@nova.signal",
+            "shortcode": "WIN_SC_99",
+            "candidate_id": 77,
+            "content_lane": "REEL",
+            "reel_path": str(tmp_path / "r2.mp4"),
+            "caption": "GPT-7 second wave",
+            "first_comment": "Real leap or hype?",
+        },
+    ]
+
+    with patch.object(MetaReelsPublisher, "preflight_token_check", return_value={"valid": True}), \
+         patch.object(MetaReelsPublisher, "publish_reel", return_value={"status": "success", "id": "media_win_001"}), \
+         patch.object(MetaReelsPublisher, "post_first_comment", return_value={"success": True, "comment_id": "cm_01"}) as m_fc:
+        pub_res = sched.execute_plugin_multipage_publish(
+            slot_run_id=12,
+            run={"niche_id": "ai_tech", "reel_id": "slot_12_WIN_SC_99", "candidate_id": 77},
+            payload={"shortcode": "WIN_SC_99", "tasks": tasks},
+            dry_run=False,
+            use_wave_staggering=True,
+        )
+
+    assert pub_res["successful_posts_count"] == 1
+    assert pub_res["waves_enqueued"] == 1
+    assert pub_res["first_comments_posted"] == 1
+    assert m_fc.call_count == 1
+
+    # Confirm Wave 2 was enqueued for p2_wave2 (75-150m in the future)
+    q_before = list_wave_queue(niche_id="ai_tech")
+    assert len(q_before) == 1
+    assert q_before[0]["account_id"] == "p2_wave2"
+    assert q_before[0]["wave_number"] == 2
+
+    # Simulate +8 hours later: evaluate_winner_multiplication fetches viral metrics for media_win_001
+    future_now = datetime.now(timezone.utc) + timedelta(hours=8)
+    eval_res = sched.evaluate_winner_multiplication(
+        now=future_now,
+        min_age_hours=6.0,
+        insights_fetcher=lambda acc, mid, mtype: {
+            "success": True,
+            "reach": 5000,
+            "shares": 90,   # 1.8% sends/reach -> PROVEN WINNER!
+            "saved": 140,   # 2.8% saves/reach
+            "likes": 420,
+            "comments": 35,
+        },
+    )
+    assert eval_res["checked"] == 1
+    assert eval_res["winners_found"] == 1
+    # p3_winner gets Wave 3; p2_wave2 already in wave_queue (UNIQUE(shortcode, account_id) deduplicates!); p4_paused is skipped!
+    q_after = list_wave_queue(niche_id="ai_tech")
+    queued_accounts = {row["account_id"] for row in q_after}
+    assert "p3_winner" in queued_accounts
+    assert "p4_paused" not in queued_accounts
+    winners = list_post_insights(niche_id="ai_tech", winners_only=True)
+    assert len(winners) == 1 and winners[0]["winner_multiplied"] == 1
+
+
+def test_upgrade5_per_page_accent_color_and_source_credit(tmp_path):
+    """Verifies per-page brand_color override (#00E5FF Cyan) on Carousels & clean `via @source` caption credit."""
+    cap = AIEnricher.build_anti_spam_caption(
+        body_text="evolving.aiOpenAI announced a major leap in reasoning efficiency today. Drop your thoughts below!",
+        account_handle="@nova.signal",
+        niche_id="ai_tech",
+        story_key="story_1",
+        source_username="evolving.ai",
+        include_source_credit=True,
+    )
+    assert "via @evolving.ai" in cap
+    assert "drop your thoughts" not in cap.lower()
+    assert "#novasignal" in cap.lower()
+    assert cap.splitlines()[-1].count("#") <= 5
+
+    # Render a dark slide with a Cyan (#00E5FF) page brand_color -> confirm swapper emits #00E5FF accent!
+    img_path = tmp_path / "dark_slide.jpg"
+    Image.fromarray(np.zeros((1080, 1080, 3), dtype=np.uint8)).save(img_path, format="JPEG")
+    swapper = CarouselBrandSwapper(output_dir=tmp_path)
+    res = swapper.process_carousel_for_account(
+        slide_paths=[str(img_path)],
+        account={"id": "acc_cyan", "handle": "@ai.tools.lab", "middle_brand_name": "AI TOOLS LAB", "brand_color": "#00E5FF", "niche_id": "ai_tech"},
+        task_id="t_cyan",
+        template=get_template_for_niche("ai_tech"),
+        use_remote_vision=False,
+        export_pdf=False,
+    )
+    assert res["success"] is True
+    assert res["accent_color"] == "#00E5FF"
+    # Verify actual cyan pixels (high B & G, low R) were stamped in top-right @handle!
+    out_rgb = np.array(Image.open(res["slides"][0]["filepath"]).convert("RGB"))
+    tr = out_rgb[:120, 720:]
+    cyan_px = ((tr[:, :, 2] > 180) & (tr[:, :, 1] > 180) & (tr[:, :, 0] < 80)).sum()
+    assert int(cyan_px) > 40

@@ -1778,7 +1778,12 @@ class CarouselBrandSwapper:
         slide_paths = slide_paths[: max(10, int(max_slides or 20))]
         niche_key = account.get("niche_id") or account.get("niche") or "ai_tech"
         tpl = template or get_template_for_niche(niche_key)
-        target_hex = getattr(tpl, "highlight_color", "#CCFF00") or "#CCFF00"
+        # Upgrade #5: Per-page sub-angle accent color override (e.g. #00E5FF, #FF6B00, #A855F7, #FFD600)
+        raw_acc_color = str(account.get("brand_color") or "").strip()
+        if raw_acc_color.startswith("#") and len(raw_acc_color) in (4, 7):
+            target_hex = raw_acc_color
+        else:
+            target_hex = getattr(tpl, "highlight_color", "#CCFF00") or "#CCFF00"
         accent_rgb = _hex_to_rgb(target_hex, (204, 255, 0))
         render_profile = getattr(tpl, "render_profile", "full_template")
         is_raw_passthrough = render_profile == "raw_passthrough" or getattr(tpl, "id", "") == "girls_raw"

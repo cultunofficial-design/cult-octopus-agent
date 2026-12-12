@@ -1123,3 +1123,107 @@ class MetaReelsPublisher:
         if app_secret:
             settings.META_APP_SECRET = app_secret
         logger.info("Updated Meta credentials in .env and runtime settings")
+
+    # ------------------------------------------------------------------
+    # Upgrade #3: Automated First-Comment Debate Trigger (Official Graph API)
+    # ------------------------------------------------------------------
+    def post_first_comment(
+        self,
+        media_id: str,
+        comment_text: str,
+        dry_run: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        Posts a crisp 1-line debate/curiosity question as the first comment right after publishing
+        via `POST /{media_id}/comments`. Non-fatal if token lacks `instagram_manage_comments`.
+        """
+        clean_msg = str(comment_text or "").strip()
+        if not media_id or not clean_msg:
+            return {"success": False, "skipped": True, "reason": "empty media_id or comment"}
+        if dry_run:
+            return {"success": True, "dry_run": True, "media_id": str(media_id), "message": clean_msg}
+        if not self.access_token:
+            return {"success": False, "skipped": True, "reason": "missing access_token"}
+        try:
+            url = f"{self.base_url}/{media_id}/comments"
+            res = requests.post(
+                url,
+                data={"message": clean_msg, "access_token": self.access_token},
+                timeout=15,
+            )
+            if res.status_code in (200, 201):
+                cid = (res.json() or {}).get("id")
+                logger.info(f"Posted first comment {cid} on media {media_id}")
+                return {"success": True, "comment_id": cid, "media_id": str(media_id), "message": clean_msg}
+            err_body = res.text[:200]
+            logger.warning(f"First-comment skipped for media {media_id} (HTTP {res.status_code}): {err_body}")
+            return {"success": False, "status_code": res.status_code, "error": err_body}
+        except Exception as exc:
+            logger.warning(f"First-comment error for media {media_id}: {exc}")
+            return {"success": False, "error": str(exc)}
+
+    # ------------------------------------------------------------------
+    # Upgrade #4: Official Meta Graph API Insights Fetcher (+6h Winner Check)
+    # ------------------------------------------------------------------
+    def fetch_media_insights(
+        self,
+        media_id: str,
+        media_type: str = "REEL",
+    ) -> Dict[str, Any]:
+        """
+        Fetches post performance (`reach`, `shares`, `saved`, `likes`, `comments`, `total_interactions`)
+        via official Meta Graph API v21.0 for `+6h` Winner Multiplication & Page Health tracking.
+        """
+        if not media_id or not self.access_token:
+            return {"success": False, "error": "missing media_id or access_token"}
+
+        metrics = "reach,shares,saved,likes,comments,total_interactions"
+        out: Dict[str, Any] = {
+            "success": False,
+            "media_id": str(media_id),
+            "media_type": str(media_type or "REEL").upper(),
+            "reach": 0,
+            "shares": 0,
+            "saved": 0,
+            "likes": 0,
+            "comments": 0,
+            "total_interactions": 0,
+        }
+        try:
+            url = f"{self.base_url}/{media_id}/insights"
+            res = requests.get(
+                url,
+                params={"metric": metrics, "access_token": self.access_token},
+                timeout=15,
+            )
+            if res.status_code == 200:
+                for item in (res.json() or {}).get("data") or []:
+                    name = str(item.get("name") or "").lower()
+                    vals = item.get("values") or []
+                    val = int((vals[0].get("value") if vals and isinstance(vals[0], dict) else item.get("total_value", {}).get("value", 0)) or 0)
+                    if name in out:
+                        out[name] = val
+                out["success"] = True
+            else:
+                # Graceful fallback to basic media counts if insights metric set is restricted
+                fb_url = f"{self.base_url}/{media_id}"
+                fb = requests.get(
+                    fb_url,
+                    params={"fields": "like_count,comments_count,media_type,timestamp", "access_token": self.access_token},
+                    timeout=12,
+                )
+                if fb.status_code == 200:
+                    d = fb.json() or {}
+                    out["likes"] = int(d.get("like_count") or 0)
+                    out["comments"] = int(d.get("comments_count") or 0)
+                    out["total_interactions"] = out["likes"] + out["comments"]
+                    out["success"] = True
+                else:
+                    out["error"] = f"HTTP {res.status_code}: {res.text[:160]}"
+        except Exception as exc:
+            out["error"] = str(exc)
+
+        reach = max(0, int(out.get("reach") or 0))
+        out["sends_per_reach"] = round(out["shares"] / reach, 5) if reach > 0 else 0.0
+        out["saves_per_reach"] = round(out["saved"] / reach, 5) if reach > 0 else 0.0
+        return out
