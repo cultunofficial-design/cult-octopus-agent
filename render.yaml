@@ -13,8 +13,12 @@ services:
         value: /app/storage
       - key: OCTOPUS_DATA_DIR
         value: /app/storage/data
+      - key: OCTOPUS_OUTPUT_DIR
+        value: /app/storage/output
       - key: ENABLE_PEAK_SCHEDULER
         value: "true"
+      - key: OCTOPUS_LIVE_POSTING
+        value: "false"  # Flip to "true" in Render Dashboard once you verify /health and 1 test page!
       - key: APIFY_RESULTS_PER_PAGE
         value: "3"
       - key: APIFY_NEWER_THAN
@@ -26,9 +30,17 @@ services:
       - key: ALLOWED_ORIGINS
         sync: false  # Comma-separated Vercel frontend URLs, e.g. https://octopus-dashboard.vercel.app
       - key: DASHBOARD_API_KEY
-        sync: false  # Optional shared secret sent via X-Octopus-Key header from Vercel dashboard
+        sync: false  # Shared secret sent via X-Octopus-Key header from Vercel dashboard
       - key: APIFY_TOKEN
         sync: false  # Global Apify API token ($5/mo free tier) for batched Instagram scraping
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false  # Telegram Bot token for Human-in-the-Loop approvals & alerts
+      - key: TELEGRAM_CHAT_ID
+        sync: false  # Your Telegram chat/channel ID
+      - key: GEMINI_API_KEY
+        sync: false  # Gemini Flash key for Vision QA + copywriting
+      - key: GROQ_API_KEY
+        sync: false  # Groq Llama-4 Vision failover key
     disk:
       name: octopus-storage
       mountPath: /app/storage

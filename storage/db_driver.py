@@ -38,6 +38,11 @@ _TABLE_CONFLICT_KEYS: Dict[str, Tuple[str, ...]] = {
     "system_settings": ("key",),
     "niche_schedules": ("niche_id",),
     "page_schedules": ("account_id",),
+    "wave_queue": ("shortcode", "account_id"),
+    "growth_post_insights": ("media_id",),
+    "blocked_creators": ("creator_handle",),
+    "rights_status": ("source_key",),
+    "account_profile": ("account_id",),
 }
 
 
@@ -100,6 +105,9 @@ def translate_sql_for_postgres(sql: str) -> str:
             s = f"INSERT INTO {tbl} ({', '.join(cols)}) VALUES ({vals}) ON CONFLICT ({conflict_target}) DO UPDATE SET {set_clause}"
         else:
             s = f"INSERT INTO {tbl} ({', '.join(cols)}) VALUES ({vals}) ON CONFLICT ({conflict_target}) DO NOTHING"
+
+    # SQLite datetime('now') -> Postgres CURRENT_TIMESTAMP
+    s = re.sub(r"(?i)datetime\(\s*'now'\s*\)", "CURRENT_TIMESTAMP", s)
 
     # SQLite strftime('%Y-%m', col) -> Postgres to_char(col::timestamp, 'YYYY-MM')
     s = re.sub(r"(?i)strftime\(\s*'%Y-%m'\s*,\s*([^)]+)\)", r"to_char((\1)::timestamp, 'YYYY-MM')", s)
@@ -195,7 +203,7 @@ class PostgresCompatCursor:
             # Best-effort RETURNING id for autoincrement tables (falls back cleanly if table has no `id` col)
             m_tbl = re.match(r"(?i)^INSERT\s+INTO\s+([a-zA-Z0-9_]+)", pg_sql)
             tbl = m_tbl.group(1).lower() if m_tbl else ""
-            if tbl in ("broadcast_logs", "monitored_sources", "reel_candidates", "slot_runs"):
+            if tbl in ("broadcast_logs", "monitored_sources", "reel_candidates", "slot_runs", "wave_queue", "growth_post_insights"):
                 exec_sql = pg_sql.rstrip(";") + " RETURNING id"
 
         for attempt in range(2):
@@ -229,12 +237,16 @@ class PostgresCompatCursor:
         return self
 
     def fetchone(self):
+        if getattr(self._cur, "description", None) is None:
+            return None
         row = self._cur.fetchone()
         if row is None:
             return None
         return DualRow(dict(row))
 
     def fetchall(self):
+        if getattr(self._cur, "description", None) is None:
+            return []
         rows = self._cur.fetchall() or []
         return [DualRow(dict(r)) for r in rows]
 

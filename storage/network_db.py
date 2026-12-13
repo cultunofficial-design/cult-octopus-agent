@@ -182,12 +182,14 @@ def ledger_set_status(source_key: str, status: str):
 
 
 def account_assignments_since(account_id: str, hours: float) -> List[Dict[str, Any]]:
+    from datetime import datetime, timedelta, timezone
+    cutoff_iso = (datetime.now(timezone.utc) - timedelta(minutes=int(hours * 60))).strftime("%Y-%m-%d %H:%M:%S")
     conn = get_connection()
     rows = conn.execute("""
         SELECT * FROM content_ledger
-        WHERE assigned_account_id = ? AND assigned_at >= datetime('now', ?)
+        WHERE assigned_account_id = ? AND assigned_at >= ?
         ORDER BY assigned_at DESC
-    """, (account_id, f"-{int(hours * 60)} minutes")).fetchall()
+    """, (account_id, cutoff_iso)).fetchall()
     conn.close()
     return [dict(r) for r in rows]
 

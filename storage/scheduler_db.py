@@ -178,10 +178,11 @@ def init_scheduler_tables() -> None:
             UNIQUE(niche_id, slot_date, slot_time)
         )
     """)
-    # Safe migration for existing databases missing target_account_id
-    cols = {r[1] for r in cur.execute("PRAGMA table_info(slot_runs)").fetchall()}
-    if "target_account_id" not in cols:
+    # Safe migration for existing databases missing target_account_id (SQLite + Neon Postgres safe)
+    try:
         cur.execute("ALTER TABLE slot_runs ADD COLUMN target_account_id TEXT")
+    except sqlite3.OperationalError:
+        pass
     cur.execute("CREATE INDEX IF NOT EXISTS idx_slot_runs_sched ON slot_runs(scheduled_for, status)")
 
     # Wave-Staggered Multi-Page Queue (75-150m Wave 2 + 24h Winner Multiplication Wave 3)
@@ -891,7 +892,7 @@ def upsert_post_insight(record: Dict[str, Any]) -> Dict[str, Any]:
             sends_per_reach = excluded.sends_per_reach,
             saves_per_reach = excluded.saves_per_reach,
             virality_score = excluded.virality_score,
-            is_winner = MAX(growth_post_insights.is_winner, excluded.is_winner),
+            is_winner = CASE WHEN excluded.is_winner > growth_post_insights.is_winner THEN excluded.is_winner ELSE growth_post_insights.is_winner END,
             checked_at = excluded.checked_at
         """,
         (
