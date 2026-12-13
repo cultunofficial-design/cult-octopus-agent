@@ -522,13 +522,73 @@ def list_accounts(niche: Optional[str] = None, search: Optional[str] = None):
 
 @app.post("/api/accounts/{account_id}/verify-token")
 def verify_account_token(account_id: str):
-    """Runs an instant 1-second live Meta Graph API `GET /me?fields=id,username` token health check."""
+    """Runs an instant 1-second live Meta Graph API token health check."""
     acc = get_account_by_id(account_id)
     if not acc:
         raise HTTPException(status_code=404, detail=f"Account {account_id} not found")
     pub = MetaReelsPublisher(ig_user_id=acc.get("ig_user_id"), access_token=acc.get("access_token"))
     res = pub.preflight_token_check()
     return {"status": "success" if res.get("valid") else "error", "account_id": account_id, **res}
+
+@app.patch("/api/accounts/{account_id}/token")
+def update_account_token_endpoint(account_id: str, body: Dict[str, Any]):
+    """
+    1-Click Dashboard Token Rotation: saves a fresh Meta Graph API access_token directly into
+    Neon Postgres / SQLite (encrypted via Fernet) with zero .env edits and zero server restarts,
+    then runs an instant live Meta pre-flight validity check.
+    """
+    from storage.db import update_account_token
+    existing = get_account_by_id(account_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail=f"Account {account_id} not found")
+    new_token = str(body.get("access_token") or "").strip()
+    new_ig_id = str(body.get("ig_user_id") or "").strip() or None
+    if len(new_token) < 20:
+        raise HTTPException(status_code=400, detail="Please paste a valid Meta Graph API access token.")
+    updated = update_account_token(account_id, new_token, ig_user_id=new_ig_id)
+    if not updated:
+        raise HTTPException(status_code=500, detail="Failed to save updated token.")
+    pub = MetaReelsPublisher(ig_user_id=updated.get("ig_user_id"), access_token=updated.get("access_token"))
+    pf = pub.preflight_token_check()
+    return {
+        "status": "success",
+        "account_id": account_id,
+        "handle": updated.get("handle"),
+        "ig_user_id": updated.get("ig_user_id"),
+        "token_verified": bool(pf.get("valid")),
+        "preflight": pf,
+        "message": (
+            f"Token updated in database and verified live for {updated.get('handle')}!"
+            if pf.get("valid")
+            else f"Token saved in database for {updated.get('handle')}, but Meta returned: {pf.get('diagnostic') or pf.get('error') or 'check permissions'}"
+        ),
+    }
+
+@app.post("/api/accounts/rotate-system-token")
+def rotate_system_user_token_endpoint(body: Dict[str, Any]):
+    """Rotates a single Meta Business System User token across multiple/all accounts in DB at once."""
+    from storage.db import update_account_token
+    new_token = str(body.get("access_token") or "").strip()
+    if len(new_token) < 20:
+        raise HTTPException(status_code=400, detail="Please provide a valid Meta System User access token.")
+    target_ids = body.get("account_ids")
+    niche_id = body.get("niche_id")
+    accs = get_all_accounts(active_only=False)
+    if target_ids:
+        id_set = set(target_ids)
+        accs = [a for a in accs if a["id"] in id_set]
+    elif niche_id:
+        accs = [a for a in accs if (a.get("niche_id") or "") == niche_id]
+    updated_ids = []
+    for a in accs:
+        if update_account_token(a["id"], new_token):
+            updated_ids.append(a["id"])
+    return {
+        "status": "success",
+        "updated_count": len(updated_ids),
+        "account_ids": updated_ids,
+        "message": f"Updated Meta access token in database for {len(updated_ids)} account(s).",
+    }
 
 @app.post("/api/accounts")
 def create_account(acc: AccountRequest):

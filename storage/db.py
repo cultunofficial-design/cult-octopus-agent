@@ -399,6 +399,33 @@ def update_account_growth_settings(
     conn.close()
     return get_account_by_id(account_id)
 
+def update_account_token(
+    account_id: str,
+    access_token: str,
+    ig_user_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Encrypts and updates an account's Meta access_token (and optional ig_user_id) directly in DB (zero .env edits)."""
+    clean_tok = str(access_token or "").strip()
+    if not clean_tok:
+        return None
+    enc_tok = encrypt_secret(clean_tok)
+    conn = get_connection()
+    cur = conn.cursor()
+    if ig_user_id and str(ig_user_id).strip():
+        cur.execute(
+            "UPDATE accounts SET access_token = ?, ig_user_id = ? WHERE id = ?",
+            (enc_tok, str(ig_user_id).strip(), account_id),
+        )
+    else:
+        cur.execute(
+            "UPDATE accounts SET access_token = ? WHERE id = ?",
+            (enc_tok, account_id),
+        )
+    conn.commit()
+    conn.close()
+    return get_account_by_id(account_id)
+
+
 def delete_account(account_id: str):
     conn = get_connection()
     cursor = conn.cursor()
