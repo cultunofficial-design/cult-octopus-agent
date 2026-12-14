@@ -1635,6 +1635,7 @@ def start_scheduler_lifecycle():
         except Exception as e:
             logger.warning(f"Peak-Time Scheduler background init skipped: {e}")
 
+    import threading
     threading.Thread(target=_bg_boot, daemon=True, name="octopus-scheduler-boot").start()
 
 @app.get("/api/schedule/status")
