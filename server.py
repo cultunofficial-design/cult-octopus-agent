@@ -1615,18 +1615,27 @@ def _cleanup_old_rendered_media(max_age_hours: int = 72) -> int:
 
 @app.on_event("startup")
 def start_scheduler_lifecycle():
-    try:
-        _cleanup_old_rendered_media(max_age_hours=72)
-    except Exception:
-        pass
-    try:
-        sched = get_peak_scheduler()
-        sched.plan_all()
-        if os.getenv("ENABLE_PEAK_SCHEDULER", "true").lower() in ("1", "true", "yes"):
-            sched.start()
-            logger.info("Peak-Time Scheduler background runner initialized.")
-    except Exception as e:
-        logger.warning(f"Peak-Time Scheduler background init skipped: {e}")
+    """
+    Runs disk hygiene & PeakTimeScheduler initialization in a background daemon thread
+    so FastAPI binds port 8000 and responds to Render `/health` probes in <2 seconds
+    even over remote Neon Postgres connections.
+    """
+    def _bg_boot():
+        try:
+            _cleanup_old_rendered_media(max_age_hours=72)
+        except Exception:
+            pass
+        try:
+            sched = get_peak_scheduler()
+            if os.getenv("ENABLE_PEAK_SCHEDULER", "true").lower() in ("1", "true", "yes"):
+                sched.start()
+                logger.info("Peak-Time Scheduler background runner initialized.")
+            else:
+                sched.plan_all()
+        except Exception as e:
+            logger.warning(f"Peak-Time Scheduler background init skipped: {e}")
+
+    threading.Thread(target=_bg_boot, daemon=True, name="octopus-scheduler-boot").start()
 
 @app.get("/api/schedule/status")
 def get_scheduler_status():
