@@ -81,6 +81,14 @@ def translate_sql_for_postgres(sql: str) -> str:
     # INTEGER PRIMARY KEY AUTOINCREMENT -> SERIAL PRIMARY KEY
     s = re.sub(r"(?i)\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b", "SERIAL PRIMARY KEY", s)
 
+    # ALTER TABLE tbl ADD COLUMN col -> ALTER TABLE tbl ADD COLUMN IF NOT EXISTS col
+    # (prevents PostgreSQL DuplicateColumn from rolling back uncommitted CREATE TABLE statements in the same tx!)
+    s = re.sub(
+        r"(?i)^ALTER\s+TABLE\s+([a-zA-Z0-9_]+)\s+ADD\s+COLUMN\s+(?!IF\s+NOT\s+EXISTS\b)",
+        r"ALTER TABLE \1 ADD COLUMN IF NOT EXISTS ",
+        s,
+    )
+
     # INSERT OR IGNORE INTO ... -> INSERT INTO ... ON CONFLICT DO NOTHING
     is_insert_ignore = bool(re.match(r"(?i)^INSERT\s+OR\s+IGNORE\s+INTO\b", s))
     if is_insert_ignore:
