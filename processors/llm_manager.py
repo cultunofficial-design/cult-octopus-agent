@@ -91,6 +91,22 @@ class LLMManager:
         self.last_execution_trace: Optional[Dict[str, Any]] = None
 
     def load_config(self) -> Dict[str, Any]:
+        # 1. Primary cloud-persistent source: Neon Postgres / SQLite `system_settings`
+        try:
+            from storage.db import get_config_value
+            from storage.crypto import decrypt_secret
+            raw_db = get_config_value("llm_config_json", "")
+            if raw_db:
+                saved = json.loads(raw_db)
+                if isinstance(saved, dict):
+                    cfg = dict(DEFAULT_CONFIG)
+                    cfg.update(saved)
+                    if cfg.get("api_key"):
+                        cfg["api_key"] = decrypt_secret(str(cfg["api_key"]))
+                    return cfg
+        except Exception as e:
+            logger.debug(f"DB llm_config_json lookup skipped: {e}")
+
         if CONFIG_PATH.exists():
             try:
                 with open(CONFIG_PATH, "r", encoding="utf-8") as f:
@@ -131,8 +147,37 @@ class LLMManager:
 
     def save_config(self, new_config: Dict[str, Any]):
         self.config = {**self.config, **new_config}
-        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-            json.dump(self.config, f, indent=2)
+        # Persist encrypted into Neon Postgres / SQLite `system_settings` so Render redeploys keep dashboard keys!
+        try:
+            from storage.db import set_config_value, set_secret_setting
+            from storage.crypto import encrypt_secret
+            db_copy = dict(self.config)
+            raw_key = str(db_copy.get("api_key") or "").strip()
+            if raw_key:
+                db_copy["api_key"] = encrypt_secret(raw_key)
+                prov = str(db_copy.get("provider") or "").lower()
+                prov_env_map = {
+                    "gemini": "GEMINI_API_KEY",
+                    "groq": "GROQ_API_KEY",
+                    "openai": "OPENAI_API_KEY",
+                    "claude": "ANTHROPIC_API_KEY",
+                    "anthropic": "ANTHROPIC_API_KEY",
+                    "grok": "XAI_API_KEY",
+                }
+                env_k = prov_env_map.get(prov)
+                if env_k:
+                    set_secret_setting(env_k, raw_key)
+                    os.environ[env_k] = raw_key
+                    if hasattr(settings, env_k):
+                        setattr(settings, env_k, raw_key)
+            set_config_value("llm_config_json", json.dumps(db_copy))
+        except Exception as e:
+            logger.warning(f"Failed to persist LLM config to DB: {e}")
+        try:
+            with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+                json.dump(self.config, f, indent=2)
+        except Exception as e:
+            logger.debug(f"Local llm_config.json write skipped: {e}")
         logger.info(f"Saved LLM config: provider={self.config.get('provider')}, model={self.config.get('model')}")
 
     def get_public_config(self) -> Dict[str, Any]:

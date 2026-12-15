@@ -24,23 +24,25 @@ services:
       - key: APIFY_NEWER_THAN
         value: "2 days"
       - key: DATABASE_URL
-        sync: false  # Paste your Neon Postgres pooled connection string (postgresql://...?sslmode=require)
+        sync: false  # REQUIRED: Your Neon Postgres pooled connection string (postgresql://...?sslmode=require)
       - key: TOKEN_ENCRYPTION_KEY
-        sync: false  # Fernet AES-128 key for encrypting Meta access_token values at rest
+        sync: false  # REQUIRED: Fernet AES-128 key for encrypting all Meta, LLM, Telegram & Apify keys in Neon
       - key: ALLOWED_ORIGINS
-        sync: false  # Comma-separated Vercel frontend URLs, e.g. https://octopus-dashboard.vercel.app
+        sync: false  # REQUIRED: Your Vercel dashboard URL, e.g. https://cult-octopus-agent.vercel.app
       - key: DASHBOARD_API_KEY
-        sync: false  # Shared secret sent via X-Octopus-Key header from Vercel dashboard
+        sync: false  # RECOMMENDED: Shared secret sent via X-Octopus-Key header from Vercel dashboard
+      # All keys below are OPTIONAL in Render — you can enter & update them anytime inside the Dashboard UI
+      # (they are saved encrypted directly in Neon Postgres `system_settings` and auto-loaded on every restart!):
       - key: APIFY_TOKEN
-        sync: false  # Global Apify API token ($5/mo free tier) for batched Instagram scraping
+        sync: false
       - key: TELEGRAM_BOT_TOKEN
-        sync: false  # Telegram Bot token for Human-in-the-Loop approvals & alerts
+        sync: false
       - key: TELEGRAM_CHAT_ID
-        sync: false  # Your Telegram chat/channel ID
+        sync: false
       - key: GEMINI_API_KEY
-        sync: false  # Gemini Flash key for Vision QA + copywriting
+        sync: false
       - key: GROQ_API_KEY
-        sync: false  # Groq Llama-4 Vision failover key
+        sync: false
     disk:
       name: octopus-storage
       mountPath: /app/storage

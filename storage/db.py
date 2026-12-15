@@ -1549,6 +1549,73 @@ def set_config_value(key: str, value: str) -> None:
         conn.close()
 
 
+RUNTIME_SECRET_KEYS = (
+    "GEMINI_API_KEY",
+    "GROQ_API_KEY",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "XAI_API_KEY",
+    "TELEGRAM_BOT_TOKEN",
+    "TELEGRAM_CHAT_ID",
+    "APIFY_TOKEN",
+    "APIFY_RESULTS_PER_PAGE",
+    "APIFY_NEWER_THAN",
+)
+
+
+def get_secret_setting(key: str, default: str = "") -> str:
+    """Reads and Fernet-decrypts a secret from `system_settings` in Neon/SQLite."""
+    raw = get_config_value(key, "")
+    if not raw:
+        return default
+    return decrypt_secret(raw) or default
+
+
+def set_secret_setting(key: str, value: str) -> None:
+    """Fernet-encrypts and persists a secret into `system_settings` (survives Render redeploys)."""
+    clean_val = str(value or "").strip()
+    if not clean_val:
+        set_config_value(key, "")
+        return
+    set_config_value(key, encrypt_secret(clean_val))
+
+
+def load_runtime_secrets_from_db() -> Dict[str, bool]:
+    """
+    Hydrates runtime API keys (LLM, Telegram, Apify) stored encrypted in Neon Postgres
+    `system_settings` into `os.environ` and `settings` on startup so keys entered in the
+    Dashboard UI persist permanently across Render container restarts & redeploys!
+    """
+    import os as _os
+    loaded: Dict[str, bool] = {}
+    conn = get_connection()
+    try:
+        rows = conn.execute("SELECT key, value FROM system_settings").fetchall()
+    except Exception:
+        rows = []
+    finally:
+        conn.close()
+
+    by_key = {str(r["key"]): str(r["value"] or "") for r in rows}
+    for k in RUNTIME_SECRET_KEYS:
+        raw_val = by_key.get(k, "")
+        if not raw_val:
+            continue
+        val = decrypt_secret(raw_val).strip()
+        if not val:
+            continue
+        _os.environ[k] = val
+        if k == "APIFY_RESULTS_PER_PAGE":
+            try:
+                settings.APIFY_RESULTS_PER_PAGE = int(val)
+            except Exception:
+                pass
+        elif hasattr(settings, k):
+            setattr(settings, k, val)
+        loaded[k] = True
+    return loaded
+
+
 def filter_unpublished_accounts_for_shortcode(
     shortcode: str,
     accounts: List[Dict[str, Any]],

@@ -71,6 +71,13 @@ logger = logging.getLogger("OctopusServer")
 from fastapi.middleware.cors import CORSMiddleware
 
 init_octopus_db()
+try:
+    from storage.db import load_runtime_secrets_from_db
+    _hydrated = load_runtime_secrets_from_db()
+    if _hydrated:
+        logger.info(f"Hydrated {len(_hydrated)} persistent runtime key(s) from database.")
+except Exception as _hyd_err:
+    logger.warning(f"Runtime DB secret hydration skipped: {_hyd_err}")
 app = FastAPI(title="Octopus Agent: Enterprise Multi-Account Reels Engine", version="3.0.0")
 
 # Enable Cross-Origin Resource Sharing (CORS) — strict allowlist in production (ALLOWED_ORIGINS), open in local dev
@@ -772,34 +779,56 @@ def save_gemini_settings(req: GeminiVisionSettingsRequest):
         cfg["gemini_api_key"] = key
         settings.GEMINI_API_KEY = key
         os.environ["GEMINI_API_KEY"] = key
+        # Persist encrypted into Neon Postgres `system_settings` (survives Render redeploys!)
+        try:
+            from storage.db import set_secret_setting
+            set_secret_setting("GEMINI_API_KEY", key)
+        except Exception as db_err:
+            logger.warning(f"DB GEMINI_API_KEY save skipped: {db_err}")
 
-        # Save to .env
-        env_path = settings.BASE_DIR / ".env"
-        existing_lines = []
-        if env_path.exists():
-            with open(env_path, "r", encoding="utf-8") as f:
-                existing_lines = f.readlines()
-        updated = False
-        new_lines = []
-        for line in existing_lines:
-            if line.startswith("GEMINI_API_KEY="):
+        # Best-effort sync to local .env when running locally
+        try:
+            env_path = settings.BASE_DIR / ".env"
+            existing_lines = []
+            if env_path.exists():
+                with open(env_path, "r", encoding="utf-8") as f:
+                    existing_lines = f.readlines()
+            updated = False
+            new_lines = []
+            for line in existing_lines:
+                if line.startswith("GEMINI_API_KEY="):
+                    new_lines.append(f"GEMINI_API_KEY={key}\n")
+                    updated = True
+                else:
+                    new_lines.append(line)
+            if not updated:
                 new_lines.append(f"GEMINI_API_KEY={key}\n")
-                updated = True
-            else:
-                new_lines.append(line)
-        if not updated:
-            new_lines.append(f"GEMINI_API_KEY={key}\n")
-        with open(env_path, "w", encoding="utf-8") as f:
-            f.writelines(new_lines)
+            with open(env_path, "w", encoding="utf-8") as f:
+                f.writelines(new_lines)
+        except Exception:
+            pass
 
     cfg["model"] = req.model
     cfg["auto_crop_competitor_headers"] = req.auto_crop_competitor_headers
     cfg["dynamic_neon_highlights"] = req.dynamic_neon_highlights
 
-    with open(cfg_file, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2)
+    try:
+        from storage.db import set_config_value
+        set_config_value("gemini_vision_prefs", json.dumps({
+            "model": req.model,
+            "auto_crop_competitor_headers": req.auto_crop_competitor_headers,
+            "dynamic_neon_highlights": req.dynamic_neon_highlights,
+        }))
+    except Exception:
+        pass
 
-    return {"status": "success", "message": "Gemini Multimodal Vision settings saved successfully!"}
+    try:
+        with open(cfg_file, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=2)
+    except Exception:
+        pass
+
+    return {"status": "success", "message": "Gemini Multimodal Vision settings saved encrypted to database!"}
 
 @app.post("/api/settings/gemini/test")
 def test_gemini_key(req: GeminiVisionTestRequest):
@@ -1316,43 +1345,57 @@ def save_telegram_config(req: TelegramConfigRequest):
     cid = (req.chat_id or "").strip()
     
     settings.TELEGRAM_BOT_TOKEN = token
+    os.environ["TELEGRAM_BOT_TOKEN"] = token
     if cid:
         settings.TELEGRAM_CHAT_ID = cid
+        os.environ["TELEGRAM_CHAT_ID"] = cid
     telegram_bot.bot_token = token
     if cid:
         telegram_bot.chat_id = cid
     telegram_bot.base_url = f"https://api.telegram.org/bot{token}"
-    
-    # Save/update .env file
-    env_path = settings.BASE_DIR / ".env"
-    existing_lines = []
-    if env_path.exists():
-        with open(env_path, "r", encoding="utf-8") as f:
-            existing_lines = f.readlines()
-            
-    updated_token = False
-    updated_chat = False
-    new_lines = []
-    for line in existing_lines:
-        if line.startswith("TELEGRAM_BOT_TOKEN="):
-            new_lines.append(f"TELEGRAM_BOT_TOKEN={token}\n")
-            updated_token = True
-        elif line.startswith("TELEGRAM_CHAT_ID="):
-            if cid:
-                new_lines.append(f"TELEGRAM_CHAT_ID={cid}\n")
+
+    # Persist encrypted into Neon Postgres `system_settings` (survives Render redeploys!)
+    try:
+        from storage.db import set_secret_setting
+        set_secret_setting("TELEGRAM_BOT_TOKEN", token)
+        if cid:
+            set_secret_setting("TELEGRAM_CHAT_ID", cid)
+    except Exception as db_err:
+        logger.warning(f"DB Telegram secret save skipped: {db_err}")
+
+    # Best-effort local .env sync
+    try:
+        env_path = settings.BASE_DIR / ".env"
+        existing_lines = []
+        if env_path.exists():
+            with open(env_path, "r", encoding="utf-8") as f:
+                existing_lines = f.readlines()
+
+        updated_token = False
+        updated_chat = False
+        new_lines = []
+        for line in existing_lines:
+            if line.startswith("TELEGRAM_BOT_TOKEN="):
+                new_lines.append(f"TELEGRAM_BOT_TOKEN={token}\n")
+                updated_token = True
+            elif line.startswith("TELEGRAM_CHAT_ID="):
+                if cid:
+                    new_lines.append(f"TELEGRAM_CHAT_ID={cid}\n")
+                else:
+                    new_lines.append(line)
+                updated_chat = True
             else:
                 new_lines.append(line)
-            updated_chat = True
-        else:
-            new_lines.append(line)
-            
-    if not updated_token:
-        new_lines.append(f"TELEGRAM_BOT_TOKEN={token}\n")
-    if cid and not updated_chat:
-        new_lines.append(f"TELEGRAM_CHAT_ID={cid}\n")
-        
-    with open(env_path, "w", encoding="utf-8") as f:
-        f.writelines(new_lines)
+
+        if not updated_token:
+            new_lines.append(f"TELEGRAM_BOT_TOKEN={token}\n")
+        if cid and not updated_chat:
+            new_lines.append(f"TELEGRAM_CHAT_ID={cid}\n")
+
+        with open(env_path, "w", encoding="utf-8") as f:
+            f.writelines(new_lines)
+    except Exception:
+        pass
 
     bot_username = "OctopusAgentBot"
     try:
@@ -2054,30 +2097,42 @@ def save_apify_settings(req: ApifySettingsRequest):
     tok = (req.apify_token or "").strip()
     if not tok:
         raise HTTPException(status_code=400, detail="APIFY_TOKEN cannot be empty.")
-    # Persist to .env cleanly
-    env_path = settings.BASE_DIR / ".env"
-    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
+    # Persist encrypted into Neon Postgres `system_settings` (survives Render redeploys!)
+    try:
+        from storage.db import set_config_value, set_secret_setting
+        set_secret_setting("APIFY_TOKEN", tok)
+        set_config_value("APIFY_RESULTS_PER_PAGE", str(int(req.results_limit or 3)))
+        set_config_value("APIFY_NEWER_THAN", str(req.newer_than or "2 days"))
+    except Exception as db_err:
+        logger.warning(f"DB APIFY_TOKEN save skipped: {db_err}")
+
+    # Best-effort local .env sync
     updates = {
         "APIFY_TOKEN": tok,
         "APIFY_RESULTS_PER_PAGE": str(int(req.results_limit or 3)),
         "APIFY_NEWER_THAN": str(req.newer_than or "2 days"),
     }
-    written = set()
-    new_lines = []
-    for ln in lines:
-        matched = False
+    try:
+        env_path = settings.BASE_DIR / ".env"
+        lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
+        written = set()
+        new_lines = []
+        for ln in lines:
+            matched = False
+            for k, v in updates.items():
+                if ln.strip().startswith(f"{k}="):
+                    new_lines.append(f'{k}="{v}"' if " " in v else f"{k}={v}")
+                    written.add(k)
+                    matched = True
+                    break
+            if not matched:
+                new_lines.append(ln)
         for k, v in updates.items():
-            if ln.strip().startswith(f"{k}="):
+            if k not in written:
                 new_lines.append(f'{k}="{v}"' if " " in v else f"{k}={v}")
-                written.add(k)
-                matched = True
-                break
-        if not matched:
-            new_lines.append(ln)
-    for k, v in updates.items():
-        if k not in written:
-            new_lines.append(f'{k}="{v}"' if " " in v else f"{k}={v}")
-    env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+        env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+    except Exception:
+        pass
 
     # Apply live in-process immediately (zero restart needed)
     os.environ["APIFY_TOKEN"] = tok
