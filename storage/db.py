@@ -510,6 +510,12 @@ def is_source_already_scraped(url: str) -> bool:
 def record_broadcast_log(log_data: Dict[str, Any]) -> int:
     conn = get_connection()
     cursor = conn.cursor()
+    # PostgreSQL enforces foreign keys strictly: ensure parent reels_tracker row exists before logging
+    if log_data.get("reel_id"):
+        cursor.execute(
+            "INSERT OR IGNORE INTO reels_tracker (id, source_url, status) VALUES (?, '', 'BROADCASTING')",
+            (str(log_data["reel_id"]),),
+        )
     cursor.execute("""
         INSERT INTO broadcast_logs (
             reel_id, account_id, rendered_video_path, rendered_filename,
