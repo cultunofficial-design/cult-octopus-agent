@@ -69,6 +69,8 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("OctopusServer")
 
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from storage.cache import cache_get, cache_set, cache_invalidate
 
 init_octopus_db()
 try:
@@ -89,6 +91,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 
 @app.middleware("http")
@@ -443,14 +446,18 @@ def get_stats():
 
 @app.get("/api/analytics/overview")
 def get_analytics_overview():
-    """Returns aggregated real-time analytics for the dashboard."""
+    """Returns aggregated real-time analytics for the dashboard (60s TTL cache)."""
+    ck = "api:analytics:overview"
+    cached = cache_get(ck)
+    if cached is not None:
+        return cached
     summary = get_analytics_summary()
     monthly = get_monthly_analytics()
     daily_trends = get_daily_analytics(days=30)
     accounts = get_accounts_analytics()
     niches = get_niches_analytics()
     monthly_state = get_monthly_state_breakdown(month_key="latest")
-    return {
+    payload = {
         "status": "success",
         "summary": summary,
         "monthly": monthly,
@@ -459,15 +466,17 @@ def get_analytics_overview():
         "niches": niches,
         "monthly_state": monthly_state
     }
+    return cache_set(ck, payload, ttl=60.0)
 
 @app.get("/api/analytics/monthly-state")
 def get_analytics_monthly_state(month: Optional[str] = Query(None)):
-    """Returns deep per-niche and per-account monthly performance state."""
+    """Returns deep per-niche and per-account monthly performance state (60s TTL cache)."""
+    ck = f"api:analytics:monthly_state:{month or 'latest'}"
+    cached = cache_get(ck)
+    if cached is not None:
+        return cached
     data = get_monthly_state_breakdown(month_key=month)
-    return {
-        "status": "success",
-        "data": data
-    }
+    return cache_set(ck, {"status": "success", "data": data}, ttl=60.0)
 
 @app.get("/api/analytics/history")
 def get_analytics_history(
@@ -479,7 +488,11 @@ def get_analytics_history(
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100)
 ):
-    """Returns filtered, paginated publication history logs with deep drill-down."""
+    """Returns filtered, paginated publication history logs with deep drill-down (30s TTL cache)."""
+    ck = f"api:analytics:history:{account_id}:{niche_id}:{month}:{status}:{search}:{page}:{page_size}"
+    cached = cache_get(ck)
+    if cached is not None:
+        return cached
     history = get_filtered_broadcast_history(
         account_id=account_id,
         niche_id=niche_id,
@@ -489,10 +502,7 @@ def get_analytics_history(
         page=page,
         page_size=page_size
     )
-    return {
-        "status": "success",
-        **history
-    }
+    return cache_set(ck, {"status": "success", **history}, ttl=30.0)
 
 
 @app.get("/api/accounts")
@@ -660,7 +670,11 @@ def remove_account(account_id: str):
 
 @app.get("/api/reels")
 def list_reels():
-    return get_all_reels()
+    ck = "api:reels:all"
+    cached = cache_get(ck)
+    if cached is not None:
+        return cached
+    return cache_set(ck, get_all_reels(), ttl=25.0)
 
 @app.get("/api/broadcasts")
 def list_broadcasts():
@@ -1313,26 +1327,30 @@ def exchange_meta_token(req: MetaExchangeRequest):
 
 @app.get("/api/auth/meta/status")
 def get_meta_auth_status():
+    ck = "api:meta:auth_status"
+    cached = cache_get(ck)
+    if cached is not None:
+        return cached
     token = getattr(settings, "META_GRAPH_ACCESS_TOKEN", "") or os.getenv("META_GRAPH_ACCESS_TOKEN", "")
     app_id = getattr(settings, "META_APP_ID", "") or os.getenv("META_APP_ID", "")
     app_secret = getattr(settings, "META_APP_SECRET", "") or os.getenv("META_APP_SECRET", "")
     
     if not token:
-        return {
+        return cache_set(ck, {
             "connected": False,
             "has_app_id": bool(app_id),
             "has_app_secret": bool(app_secret),
             "message": "No Meta Access Token configured."
-        }
+        }, ttl=120.0)
         
     insp = MetaReelsPublisher.inspect_token(token, app_id=app_id, app_secret=app_secret)
-    return {
+    return cache_set(ck, {
         "connected": insp.get("is_valid", False) or insp.get("valid", False),
         "app_id": app_id,
         "has_app_secret": bool(app_secret),
         "token_preview": f"{token[:8]}...{token[-6:]}" if len(token) > 14 else "***",
         "inspection": insp
-    }
+    }, ttl=300.0)
 
 @app.post("/api/auth/meta/save_credentials")
 def save_meta_app_credentials(req: MetaCredentialsRequest):
@@ -1679,7 +1697,12 @@ def start_scheduler_lifecycle():
                     get_niche_cluster(n["id"], allow_placeholders=False)
                 except Exception:
                     pass
-            logger.info(f"Pre-warmed dashboard cache for {len(niches)} niches.")
+            try:
+                get_analytics_overview()
+                get_growth_overview()
+            except Exception:
+                pass
+            logger.info(f"Pre-warmed dashboard + analytics cache for {len(niches)} niches.")
         except Exception as e:
             logger.debug(f"Cache pre-warm skipped: {e}")
         try:
@@ -1804,15 +1827,19 @@ def schedule_custom_timestamp_endpoint(req: CustomTimestampSlotRequest):
 
 @app.get("/api/candidates")
 def list_candidates(niche_id: Optional[str] = None, status: Optional[str] = None, limit: int = 50):
+    ck = f"api:candidates:{niche_id}:{status}:{limit}"
+    cached = cache_get(ck)
+    if cached is not None:
+        return cached
     statuses = [s.strip().upper() for s in status.split(",")] if status else None
     target_niche = None if (not niche_id or niche_id == "__ALL__") else niche_id
     cands = get_candidates(target_niche, statuses=statuses, limit=limit)
-    return {
+    return cache_set(ck, {
         "status": "success",
         "niche_id": niche_id or "__ALL__",
         "count": len(cands),
         "candidates": cands
-    }
+    }, ttl=20.0)
 
 @app.post("/api/candidates/{candidate_id}/pin")
 def pin_candidate(candidate_id: int):
@@ -1827,16 +1854,20 @@ def reject_candidate(candidate_id: int, req: Optional[CandidateActionRequest] = 
 
 @app.get("/api/schedule/upcoming")
 def get_upcoming_schedule(niche_id: Optional[str] = None, account_id: Optional[str] = None, hours: int = 48):
+    ck = f"api:schedule:upcoming:{niche_id}:{account_id}:{hours}"
+    cached = cache_get(ck)
+    if cached is not None:
+        return cached
     now = utcnow()
     since = now - timedelta(hours=2)
     until = now + timedelta(hours=hours)
     runs = get_slot_runs(since=since, until=until, niche_id=niche_id, account_id=account_id, limit=200)
-    return {
+    return cache_set(ck, {
         "status": "success",
         "now_utc": now.isoformat(),
         "count": len(runs),
         "slot_runs": runs
-    }
+    }, ttl=20.0)
 
 @app.post("/api/schedule/{niche_id}/run-slot-now")
 def run_slot_now_endpoint(niche_id: str, dry_run: bool = True):
@@ -2263,7 +2294,11 @@ def run_tech_pod_omni_publish(req: TechPodOmniPublishRequest):
 
 @app.get("/api/growth/overview")
 def get_growth_overview(niche_id: Optional[str] = None):
-    """Returns per-page warm-up stage, health gate, active wave queue, and +6h Meta Insights winners."""
+    """Returns per-page warm-up stage, health gate, active wave queue, and +6h Meta Insights winners (30s TTL cache)."""
+    ck = f"api:growth:overview:{niche_id or 'all'}"
+    cached = cache_get(ck)
+    if cached is not None:
+        return cached
     from storage.scheduler_db import compute_account_warmup_policy, list_post_insights, list_wave_queue
     accs = get_all_accounts(active_only=False)
     if niche_id:
@@ -2283,13 +2318,13 @@ def get_growth_overview(niche_id: Optional[str] = None):
             "auto_first_comment": bool(a.get("auto_first_comment", 1)),
             "effective_policy": pol,
         })
-    return {
+    return cache_set(ck, {
         "status": "success",
         "pages": pages_summary,
         "wave_queue": list_wave_queue(niche_id=niche_id, limit=50),
         "winners": list_post_insights(niche_id=niche_id, winners_only=True, limit=25),
         "recent_insights": list_post_insights(niche_id=niche_id, limit=25),
-    }
+    }, ttl=30.0)
 
 @app.patch("/api/accounts/{account_id}/growth")
 def update_account_growth_endpoint(account_id: str, body: Dict[str, Any]):

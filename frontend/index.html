@@ -9481,20 +9481,25 @@ Via ${currentCompetitorSource.handle} • Open Science Archives`;
     } catch (e) {}
 
     // Lightweight background sync (only stats and activity, every 30s when tab active)
+    // Calm background sync every 60s — skips DOM re-render if nothing changed (zero UI jitter)
+    let _lastPollSig = "";
     setInterval(async () => {
       if (document.hidden) return;
       try {
         const [stats, logs] = await Promise.all([
-          fetch("/api/stats").then(r => r.json()).catch(() => null),
-          fetch("/api/broadcasts").then(r => r.json()).catch(() => null)
+          fetchOkJson("/api/stats").catch(() => null),
+          fetchOkJson("/api/broadcasts").catch(() => null)
         ]);
+        const sig = JSON.stringify({ s: stats, l: Array.isArray(logs) ? logs.length : 0, f: Array.isArray(logs) && logs[0] ? logs[0].id : 0 });
+        if (sig === _lastPollSig) return;
+        _lastPollSig = sig;
         if (stats) applyStatsToDom(stats);
         if (logs && Array.isArray(logs)) {
           cachedBroadcastLogsList = logs;
           renderBroadcastLogs(logs, broadcastAuditCurrentPage);
         }
       } catch (e) {}
-    }, 30000);
+    }, 60000);
 
     // =========================================================================
     // PEAK-TIME & TIMESTAMP SCHEDULER LOGIC (DYNAMIC NICHES + PAGES + 8/DAY)
