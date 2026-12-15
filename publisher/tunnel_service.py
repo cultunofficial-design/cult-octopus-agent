@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import threading
 import time
+from pathlib import Path
 from typing import Optional
 
 import requests
@@ -27,9 +28,26 @@ _CURRENT_PORT: int = 8000
 _TRYCLOUDFLARE_RE = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
 
 
+def _resolve_cloudflared_bin() -> Optional[str]:
+    """Resolves native `cloudflared` on PATH or bundled locally in `./bin/cloudflared(.exe)`."""
+    on_path = shutil.which("cloudflared")
+    if on_path:
+        return on_path
+    root = Path(__file__).resolve().parent.parent
+    for cand in (
+        root / "bin" / "cloudflared.exe",
+        root / "bin" / "cloudflared",
+        Path(r"C:\Program Files (x86)\cloudflared\cloudflared.exe"),
+        Path(r"C:\Program Files\cloudflared\cloudflared.exe"),
+    ):
+        if cand.exists():
+            return str(cand)
+    return None
+
+
 def has_direct_cloudflared() -> bool:
-    """Checks whether the native `cloudflared` binary is installed on PATH."""
-    return shutil.which("cloudflared") is not None
+    """Checks whether the native `cloudflared` binary is installed."""
+    return _resolve_cloudflared_bin() is not None
 
 
 def is_url_reachable(url: str, timeout: float = 4.0) -> bool:
@@ -102,12 +120,13 @@ def start_tunnel(port: int = 8000, startup_timeout_s: float = 35.0) -> Optional[
         if _ACTIVE_TUNNEL_URL and _TUNNEL_PROC and _TUNNEL_PROC.poll() is None:
             return _ACTIVE_TUNNEL_URL
 
-        if not has_direct_cloudflared():
-            logger.warning("Native `cloudflared` binary not found on PATH; relying on configured PUBLIC_BASE_URL.")
+        cf_bin = _resolve_cloudflared_bin()
+        if not cf_bin:
+            logger.warning("Native `cloudflared` binary not found on PATH or ./bin/; relying on configured PUBLIC_BASE_URL.")
             return _load_persisted_tunnel_url() or None
 
-        logger.info(f"Starting Cloudflare Edge Tunnel on port {port} (native cloudflared)...")
-        cmd = ["cloudflared", "tunnel", "--url", f"http://127.0.0.1:{port}"]
+        logger.info(f"Starting Cloudflare Edge Tunnel on port {port} ({cf_bin})...")
+        cmd = [cf_bin, "tunnel", "--url", f"http://127.0.0.1:{port}"]
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -124,11 +143,12 @@ def start_tunnel(port: int = 8000, startup_timeout_s: float = 35.0) -> Optional[
             nonlocal found_url
             if not proc.stdout:
                 return
+            # Keep draining stdout after URL discovery so pipe never blocks cloudflared
             for line in proc.stdout:
-                m = _TRYCLOUDFLARE_RE.search(line)
-                if m and not found_url:
-                    found_url = m.group(0)
-                    break
+                if not found_url:
+                    m = _TRYCLOUDFLARE_RE.search(line)
+                    if m:
+                        found_url = m.group(0)
 
         t = threading.Thread(target=_reader, daemon=True)
         t.start()

@@ -34,3 +34,6 @@ Desktop.ini
 # IDE files
 .vscode/
 .idea/
+
+# Local helper binaries (e.g. cloudflared.exe)
+bin/

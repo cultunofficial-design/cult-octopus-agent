@@ -929,6 +929,7 @@ class OctopusFanoutEngine:
                         }
                         for s in carousel_out["slides"]
                     ]
+                    from publisher.tunnel_service import heal_tunnel as _heal_tunnel
                     pub_futures["carousel"] = ex.submit(
                         publisher.publish_carousel,
                         slides=slide_payloads,
@@ -936,6 +937,7 @@ class OctopusFanoutEngine:
                         dry_run=dry_run,
                         batch_size=2,
                         max_slides=20,
+                        tunnel_heal_callback=_heal_tunnel,
                     )
                 elif carousel_out and carousel_out.get("slides") and len(carousel_out["slides"]) == 1:
                     s0 = carousel_out["slides"][0]

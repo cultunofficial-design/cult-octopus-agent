@@ -853,7 +853,16 @@ class OctopusTelegramBot:
 
             pub_count = int(omni_res.get("published_accounts", 0))
             proc_count = int(omni_res.get("processed_accounts", pub_count))
-            s3 = f"✅ 3. TechAINichePlugin: Branded uniquely for {proc_count}/{len(target_accs)} page(s)"
+            first_res = (omni_res.get("results") or [{}])[0]
+            edited_slides = first_res.get("carousel_slides") or []
+            vid_cnt = sum(1 for p in edited_slides if str(p).lower().endswith((".mp4", ".mov", ".m4v")))
+            img_cnt = max(0, len(edited_slides) - vid_cnt)
+            slide_summary = (
+                f"{len(edited_slides)}/{len(_dl_slides) or len(edited_slides)} slides "
+                f"({img_cnt} photos + {vid_cnt} videos)"
+                if edited_slides else f"{len(_dl_slides) or 1} slide(s)"
+            )
+            s3 = f"✅ 3. TechAINichePlugin: Edited {slide_summary} across {proc_count}/{len(target_accs)} page(s)"
             if pub_count > 0:
                 s4 = f"✅ 4. Publishing to Instagram: Live Carousel + Story dispatched ({pub_count}/{len(target_accs)})"
             else:

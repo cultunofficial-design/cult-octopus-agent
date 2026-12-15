@@ -182,6 +182,10 @@ class ContentHarvester:
                     continue
 
                 entries = info.get("entries") or []
+                total_entries = len(entries)
+                missing_photo_slides = bool(
+                    entries and (any(e is None for e in entries) or total_entries > len(mp4_files))
+                )
                 first_meta = next((e for e in entries if isinstance(e, dict)), info)
                 caption = (
                     info.get("description")
@@ -213,6 +217,8 @@ class ContentHarvester:
                         "author": uploader,
                         "uploader": uploader,
                         "source_url": source_url,
+                        "total_entries": total_entries or len(mp4_files),
+                        "incomplete_mixed_carousel": missing_photo_slides,
                     }
 
                 return {
@@ -228,6 +234,8 @@ class ContentHarvester:
                     "author": uploader,
                     "uploader": uploader,
                     "source_url": source_url,
+                    "total_entries": total_entries or 1,
+                    "incomplete_mixed_carousel": missing_photo_slides,
                 }
             except Exception as exc:
                 logger.warning(f"yt-dlp smart attempt failed for {source_url}: {exc}")
@@ -377,9 +385,39 @@ class ContentHarvester:
             if res:
                 return res
 
-        # Tier 2: Open-source cookie-free yt-dlp (supports BOTH multi-slide .mp4 video carousels & single Reels!)
+        # CRITICAL FIX FOR MIXED PHOTO + VIDEO CAROUSELS (`/p/{shortcode}`):
+        # `yt-dlp` cannot download photo slides ("No video formats found!") and silently drops all
+        # photo slides in a 10–14 slide mixed carousel! For Instagram `/p/` post links, use Apify
+        # single-post (cached 4h, $0.0027) FIRST so ALL photo AND video slides download in exact order!
+        is_ig_post_url = "instagram.com" in source_url and ("/p/" in source_url)
+        if is_ig_post_url and harvester.is_configured:
+            try:
+                single = harvester.fetch_single_post(source_url)
+                if single:
+                    res = _materialize_from_item(single, "tier3_apify_single_full_carousel")
+                    if res:
+                        logger.info(
+                            f"Downloaded COMPLETE Instagram post via Apify ({res.get('media_kind')}, "
+                            f"{len(res.get('slides') or [])} slide(s)) for {cid}"
+                        )
+                        return res
+            except Exception as ap_exc:
+                logger.warning(f"Apify full-carousel fetch failed for {source_url}, falling back to yt-dlp: {ap_exc}")
+
+        # Tier 2: Open-source cookie-free yt-dlp (ideal $0 path for `/reel/` videos & non-IG links)
         yt_smart = self.download_ytdlp_smart(source_url, custom_id=cid)
         if yt_smart and yt_smart.get("filepath"):
+            # If yt-dlp detected missing photo slides in a mixed carousel, upgrade via Apify!
+            if yt_smart.get("incomplete_mixed_carousel") and "instagram.com" in source_url and harvester.is_configured:
+                logger.info(
+                    f"yt-dlp returned partial mixed carousel ({len(yt_smart.get('slides') or [])}/"
+                    f"{yt_smart.get('total_entries')}); upgrading to Apify for ALL photo+video slides..."
+                )
+                single = harvester.fetch_single_post(source_url)
+                if single:
+                    res = _materialize_from_item(single, "tier3_apify_mixed_upgrade")
+                    if res and len(res.get("slides") or []) >= len(yt_smart.get("slides") or []):
+                        return res
             return yt_smart
 
         yt_res = self.download_video(source_url, custom_id=cid)
