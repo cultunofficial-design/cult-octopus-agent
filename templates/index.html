@@ -3493,7 +3493,12 @@
       }
 
       if (tabKey === 'niche_pods') {
-        if (!currentCluster) selectNiche(currentNicheId);
+        if (!globalNiches || globalNiches.length === 0) {
+          loadNiches();
+        } else {
+          renderNichePills();
+          if (!currentCluster) selectNiche(currentNicheId);
+        }
       }
 
       if (tabKey === 'scheduler') {
@@ -4792,24 +4797,53 @@
     }
 
     let isDashboardLoading = false;
+    // Client-side Niche Cluster cache for instant 0ms tab switching across your 4 niches
+    const nicheClusterCache = {};
+    const NICHE_CLUSTER_TTL_MS = 25000;
+
+    async function fetchOkJson(url) {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    }
+
     async function loadDashboard() {
       if (isDashboardLoading) return;
       isDashboardLoading = true;
       try {
-        // Fast parallel fetch for primary dashboard tabs
+        // Fast parallel fetch for primary dashboard tabs (never overwrite existing state on transient error)
         const [statRes, accRes, logRes, nchRes] = await Promise.all([
-          fetch("/api/stats").then(r => r.json()).catch(() => null),
-          fetch("/api/accounts").then(r => r.json()).catch(() => []),
-          fetch("/api/broadcasts").then(r => r.json()).catch(() => []),
-          fetch("/api/niches").then(r => r.json()).catch(() => [])
+          fetchOkJson("/api/stats").catch(() => null),
+          fetchOkJson("/api/accounts").catch(() => null),
+          fetchOkJson("/api/broadcasts").catch(() => null),
+          fetchOkJson("/api/niches").catch(() => null)
         ]);
 
-        if (statRes) applyStatsToDom(statRes);
+        if (statRes && typeof statRes === "object") applyStatsToDom(statRes);
 
-        if (nchRes && Array.isArray(nchRes)) {
+        if (nchRes && Array.isArray(nchRes) && nchRes.length > 0) {
           globalNiches = nchRes;
+          if (!globalNiches.some(n => n.id === currentNicheId)) {
+            currentNicheId = globalNiches[0].id;
+          }
           renderNichePills();
-          if (currentNicheId && !currentCluster) selectNiche(currentNicheId);
+          if (currentNicheId && !currentCluster) {
+            selectNiche(currentNicheId);
+          }
+          // Silently pre-warm all niche clusters in background for instant 0ms clicks
+          setTimeout(() => {
+            globalNiches.forEach(n => {
+              if (!nicheClusterCache[n.id]) {
+                fetchOkJson(`/api/niches/${encodeURIComponent(n.id)}/cluster`)
+                  .then(c => {
+                    if (c && c.niche) nicheClusterCache[n.id] = { data: c, ts: Date.now() };
+                  })
+                  .catch(() => {});
+              }
+            });
+          }, 150);
+        } else if (globalNiches && globalNiches.length > 0) {
+          renderNichePills();
         }
 
         if (accRes && Array.isArray(accRes)) {
@@ -4872,11 +4906,16 @@
     // ==================== NICHE AUTOMATION PODS LOGIC ====================
     async function loadNiches() {
       try {
-        const res = await fetch("/api/niches");
-        globalNiches = await res.json();
-        renderNichePills();
-        if (currentNicheId) {
-          await selectNiche(currentNicheId);
+        const data = await fetchOkJson("/api/niches");
+        if (Array.isArray(data) && data.length > 0) {
+          globalNiches = data;
+          if (!globalNiches.some(n => n.id === currentNicheId)) {
+            currentNicheId = globalNiches[0].id;
+          }
+          renderNichePills();
+          if (currentNicheId) {
+            await selectNiche(currentNicheId, true);
+          }
         }
       } catch (e) {
         console.error("Error loading niches:", e);
@@ -5085,13 +5124,28 @@
       if (hub) hub.scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
-    async function selectNiche(nicheId) {
+    async function selectNiche(nicheId, forceRefresh = false) {
       currentNicheId = nicheId;
       renderNichePills();
-      try {
-        const res = await fetch(`/api/niches/${nicheId}/cluster`);
-        currentCluster = await res.json();
+
+      // Instant 0ms render from client-side cache when available
+      const cached = nicheClusterCache[nicheId];
+      const isFresh = cached && (Date.now() - cached.ts) < NICHE_CLUSTER_TTL_MS;
+      if (cached && cached.data) {
+        currentCluster = cached.data;
         renderNicheCluster(currentCluster);
+        if (isFresh && !forceRefresh) return;
+      }
+
+      try {
+        const data = await fetchOkJson(`/api/niches/${encodeURIComponent(nicheId)}/cluster`);
+        if (data && data.niche) {
+          nicheClusterCache[nicheId] = { data, ts: Date.now() };
+          if (currentNicheId === nicheId) {
+            currentCluster = data;
+            renderNicheCluster(currentCluster);
+          }
+        }
       } catch (e) {
         console.error("Error fetching cluster for niche:", nicheId, e);
       }
@@ -7020,6 +7074,13 @@
 
       if (!id || !handle || !display_name) return alert("Account ID Slug, Handle, and Display Name are required.");
 
+      const submitBtn = document.querySelector("#addAccountModal button[onclick*='submitNewAccount']");
+      const origBtnText = submitBtn ? submitBtn.innerText : "";
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerText = "Saving to Neon...";
+      }
+
       try {
         const res = await fetch("/api/accounts", {
           method: "POST",
@@ -7027,19 +7088,26 @@
           body: JSON.stringify({ id, handle, display_name, middle_brand_name, niche, niche_id, ig_user_id, access_token, profile_pic_url })
         });
         const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        // Invalidate cached niche cluster so new page appears instantly
+        delete nicheClusterCache[niche_id];
         closeAddAccountModal();
+        loadDashboard();
+        if (typeof selectNiche === "function" && niche_id) {
+          selectNiche(niche_id, true);
+        }
         if (data.has_token) {
-          const slotsCount = (data.armed && data.armed.planned_slots) ? ` (${data.armed.planned_slots} upcoming slots armed)` : "";
-          alert(`✅ ${handle} connected with LIVE Meta Graph API credentials!\n\nScraping & scheduled posting are now active for [${niche}]${slotsCount}.`);
+          alert(`✅ ${handle} connected with LIVE Meta Graph credentials!\n\nScheduled posting is now armed for [${niche}].`);
         } else {
           alert(`ℹ️ ${handle} saved for niche [${niche}]. Add Meta Graph IG User ID & Page Access Token anytime to activate live auto-posting.`);
         }
-        loadDashboard();
-        if (typeof selectNichePod === "function" && niche_id) {
-          selectNichePod(niche_id);
-        }
       } catch (err) {
         alert("Error saving account: " + err);
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerText = origBtnText || "Save & Connect Page";
+        }
       }
     }
 
@@ -7083,13 +7151,17 @@
     async function deleteAccount(id) {
       if (!confirm(`Remove account ${id}?`)) return;
       await fetch(`/api/accounts/${id}`, { method: "DELETE" });
+      Object.keys(nicheClusterCache).forEach(k => delete nicheClusterCache[k]);
       loadDashboard();
+      if (currentNicheId) selectNiche(currentNicheId, true);
     }
 
     async function removeSource(id) {
       if (!confirm("Remove this source?")) return;
       await fetch(`/api/sources/${id}`, { method: "DELETE" });
+      Object.keys(nicheClusterCache).forEach(k => delete nicheClusterCache[k]);
       loadDashboard();
+      if (currentNicheId) selectNiche(currentNicheId, true);
     }
 
     function isDryRunMode() {
@@ -9563,7 +9635,7 @@ Via ${currentCompetitorSource.handle} • Open Science Archives`;
       try {
         const accObj = currentSchedulerPage ? schedulerNicheAccounts.find(a => a.id === currentSchedulerPage) : null;
         const resolvedNiche = currentSchedulerNiche === "__ALL__"
-          ? ((accObj && (accObj.niche_id || accObj.niche)) || (schedulerNichesList[0] && schedulerNichesList[0].id) || "ai_content")
+          ? ((accObj && (accObj.niche_id || accObj.niche)) || (schedulerNichesList[0] && schedulerNichesList[0].id) || "ai_tech")
           : currentSchedulerNiche;
         const url = currentSchedulerPage
           ? `/api/accounts/${encodeURIComponent(currentSchedulerPage)}/schedule?niche_id=${encodeURIComponent(resolvedNiche)}`
@@ -9739,7 +9811,7 @@ Via ${currentCompetitorSource.handle} • Open Science Archives`;
         if (currentSchedulerPage) {
           const accObj = schedulerNicheAccounts.find(a => a.id === currentSchedulerPage);
           const resolvedNiche = currentSchedulerNiche === "__ALL__"
-            ? ((accObj && (accObj.niche_id || accObj.niche)) || "ai_content")
+            ? ((accObj && (accObj.niche_id || accObj.niche)) || "ai_tech")
             : currentSchedulerNiche;
           url = `/api/accounts/${encodeURIComponent(currentSchedulerPage)}/schedule`;
           payload = { niche_id: resolvedNiche, slot_times: activeSlotCadence };

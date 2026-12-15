@@ -231,11 +231,18 @@ class PostgresCompatCursor:
                 if "DuplicateColumn" in cls_name or "already exists" in str(exc).lower():
                     self._wrapper.rollback()
                     raise sqlite3.OperationalError(str(exc)) from exc
-                # Automatic 1-retry on Neon 5-min idle scale-to-zero dropped connection
-                if attempt == 0 and any(k in cls_name or k in str(exc).lower() for k in ("OperationalError", "InterfaceError", "closed", "server closed", "ssl syscall")):
-                    logger.warning(f"Neon Postgres cold-start / dropped connection detected ({exc}); reconnecting once...")
-                    self._wrapper._reconnect()
-                    self._cur = self._wrapper._new_raw_cursor()
+                # Automatic 1-retry on Neon 5-min idle scale-to-zero dropped connection OR transient deadlock
+                if attempt == 0 and any(k in cls_name or k in str(exc).lower() for k in ("OperationalError", "InterfaceError", "DeadlockDetected", "deadlock", "InFailedSqlTransaction", "closed", "server closed", "ssl syscall")):
+                    logger.warning(f"Neon Postgres transient error ({cls_name}: {exc}); recovering and retrying once...")
+                    if "Deadlock" in cls_name or "deadlock" in str(exc).lower() or "InFailedSqlTransaction" in cls_name:
+                        try:
+                            self._wrapper.rollback()
+                        except Exception:
+                            self._wrapper._reconnect()
+                            self._cur = self._wrapper._new_raw_cursor()
+                    else:
+                        self._wrapper._reconnect()
+                        self._cur = self._wrapper._new_raw_cursor()
                     continue
                 raise
 
@@ -303,8 +310,20 @@ class PostgresCompatConnection:
     def close(self) -> None:
         if not self._closed:
             self._closed = True
+            broken = False
             try:
-                self._pool.putconn(self._conn)
+                if getattr(self._conn, "closed", 0) != 0:
+                    broken = True
+                else:
+                    # CRITICAL: Always end open read transactions (IDLE IN TRANSACTION) before
+                    # returning connection to the pool — prevents Postgres AccessShareLock deadlocks!
+                    tx_status = getattr(getattr(self._conn, "info", None), "transaction_status", None)
+                    if tx_status not in (None, 0):  # 0 == TRANSACTION_STATUS_IDLE
+                        self._conn.rollback()
+            except Exception:
+                broken = True
+            try:
+                self._pool.putconn(self._conn, close=broken)
             except Exception:
                 try:
                     self._conn.close()
@@ -322,12 +341,12 @@ def _get_pg_pool():
         import psycopg2.pool
         dsn = _ensure_sslmode(get_database_url())
         _PG_POOL = psycopg2.pool.ThreadedConnectionPool(
-            minconn=1,
-            maxconn=int(os.getenv("DB_POOL_MAX", "10")),
+            minconn=2,
+            maxconn=int(os.getenv("DB_POOL_MAX", "20")),
             dsn=dsn,
             connect_timeout=15,
         )
-        logger.info("Initialized Neon/PostgreSQL ThreadedConnectionPool (SSL enabled).")
+        logger.info("Initialized Neon/PostgreSQL ThreadedConnectionPool (SSL enabled, maxconn=20).")
         return _PG_POOL
 
 
@@ -336,6 +355,21 @@ def get_db_connection(sqlite_path: Optional[Path] = None):
     if is_postgres_mode():
         pool = _get_pg_pool()
         raw_conn = pool.getconn()
+        # Ensure pooled connection is alive and never stuck in an aborted transaction
+        try:
+            if getattr(raw_conn, "closed", 0) != 0:
+                pool.putconn(raw_conn, close=True)
+                raw_conn = pool.getconn()
+            else:
+                tx_status = getattr(getattr(raw_conn, "info", None), "transaction_status", None)
+                if tx_status not in (None, 0):
+                    raw_conn.rollback()
+        except Exception:
+            try:
+                pool.putconn(raw_conn, close=True)
+            except Exception:
+                pass
+            raw_conn = pool.getconn()
         return PostgresCompatConnection(pool, raw_conn)
 
     db_file = sqlite_path or (settings.STORAGE_DIR / "octopus_agent.db")

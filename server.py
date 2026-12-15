@@ -350,13 +350,16 @@ def create_niche(req: NicheRequest):
             set_niche_template(req.id, req.template_id)
         except Exception as e:
             logger.warning(f"Failed setting template_id for niche {req.id}: {e}")
-    armed = {}
-    try:
-        swarm_coordinator.refresh_agents()
-        armed = get_peak_scheduler().ensure_niche_armed(req.id, trigger_immediate_harvest=False)
-    except Exception as e:
-        logger.warning(f"Auto-arm on niche create skipped: {e}")
-    return {"status": "success", "message": f"Saved niche {req.name} & armed scheduler", "armed": armed}
+
+    def _arm_niche_bg(nid: str):
+        try:
+            swarm_coordinator.refresh_agents()
+            get_peak_scheduler().ensure_niche_armed(nid, trigger_immediate_harvest=False)
+        except Exception as e:
+            logger.warning(f"Background auto-arm on niche create skipped: {e}")
+
+    threading.Thread(target=_arm_niche_bg, args=(req.id,), daemon=True).start()
+    return {"status": "success", "message": f"Saved niche {req.name} & arming scheduler in background", "armed": {"background": True}}
 
 @app.delete("/api/niches/{niche_id}")
 def remove_niche(niche_id: str):
@@ -621,25 +624,25 @@ def create_account(acc: AccountRequest):
     add_or_update_account(data)
     has_token = bool(acc.access_token and len(acc.access_token.strip()) > 20 and acc.ig_user_id and len(acc.ig_user_id.strip()) > 3)
 
-    # Arm 4/day IST peak schedule without bursting Apify credits on account save
-    armed = {}
-    try:
-        armed = get_peak_scheduler().ensure_niche_armed(
-            target_niche_id,
-            trigger_immediate_harvest=False,
-        )
-    except Exception as e:
-        logger.warning(f"Auto-arm on account connect skipped: {e}")
+    # Arm 4/day IST peak schedule asynchronously so "Save & Connect Page" finishes in <400ms
+    def _arm_account_niche_bg(nid: str):
+        try:
+            swarm_coordinator.refresh_agents()
+            get_peak_scheduler().ensure_niche_armed(nid, trigger_immediate_harvest=False)
+        except Exception as e:
+            logger.warning(f"Background auto-arm on account connect skipped: {e}")
+
+    threading.Thread(target=_arm_account_niche_bg, args=(target_niche_id,), daemon=True).start()
 
     return {
         "status": "success",
         "message": (
-            f"Connected {acc.handle} with LIVE Meta Graph credentials! Scraping & scheduled posting armed for [{target_niche_id}]."
+            f"Connected {acc.handle} with LIVE Meta Graph credentials! Scheduling armed for [{target_niche_id}]."
             if has_token
             else f"Saved draft account {acc.handle} for [{target_niche_id}]. Add Meta tokens to activate live posting."
         ),
         "has_token": has_token,
-        "armed": armed,
+        "armed": {"background": True},
     }
 
 @app.post("/api/accounts/bulk-add")
@@ -676,11 +679,13 @@ def create_source(req: SourceRequest):
         target_account_id=req.target_account_id or req.category,
         auto_publish=req.auto_publish or 1
     )
-    try:
-        swarm_coordinator.refresh_agents()
-        get_peak_scheduler().ensure_niche_armed(req.category, trigger_immediate_harvest=False)
-    except Exception as e:
-        logger.warning(f"Auto-arm on source add skipped: {e}")
+    def _arm_src_bg(cat: str):
+        try:
+            swarm_coordinator.refresh_agents()
+            get_peak_scheduler().ensure_niche_armed(cat, trigger_immediate_harvest=False)
+        except Exception as e:
+            logger.warning(f"Background auto-arm on source add skipped: {e}")
+    threading.Thread(target=_arm_src_bg, args=(req.category,), daemon=True).start()
     return {"status": "success"}
 
 @app.delete("/api/sources/{source_id}")
@@ -1664,6 +1669,19 @@ def start_scheduler_lifecycle():
     even over remote Neon Postgres connections.
     """
     def _bg_boot():
+        try:
+            # Pre-warm Neon Postgres read cache for instant dashboard & niche clicks
+            niches = get_all_niches()
+            get_all_accounts(active_only=False)
+            get_network_stats()
+            for n in niches:
+                try:
+                    get_niche_cluster(n["id"], allow_placeholders=False)
+                except Exception:
+                    pass
+            logger.info(f"Pre-warmed dashboard cache for {len(niches)} niches.")
+        except Exception as e:
+            logger.debug(f"Cache pre-warm skipped: {e}")
         try:
             _cleanup_old_rendered_media(max_age_hours=72)
         except Exception:

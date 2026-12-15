@@ -5,10 +5,18 @@ from pathlib import Path
 from typing import List, Dict, Optional, Any
 
 from config import settings
+from storage.cache import cache_get, cache_invalidate, cache_set
 from storage.crypto import decrypt_secret, encrypt_secret
 from storage.db_driver import get_db_backend, get_db_connection
 
 DB_PATH = settings.STORAGE_DIR / "octopus_agent.db"
+
+def _ck(name: str) -> str:
+    """Backend/path-scoped cache key so isolated test SQLite DBs never collide."""
+    return f"{get_db_backend()}:{DB_PATH}:{name}"
+
+def invalidate_dashboard_cache():
+    cache_invalidate()
 
 def get_connection():
     return get_db_connection(sqlite_path=DB_PATH)
@@ -300,6 +308,10 @@ def _decrypt_account_row(row: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def get_all_accounts(active_only: bool = True) -> List[Dict]:
+    key = _ck(f"accounts:{int(bool(active_only))}")
+    cached = cache_get(key)
+    if cached is not None:
+        return cached
     conn = get_connection()
     cursor = conn.cursor()
     query = "SELECT * FROM accounts"
@@ -309,7 +321,7 @@ def get_all_accounts(active_only: bool = True) -> List[Dict]:
     cursor.execute(query)
     rows = [_decrypt_account_row(dict(row)) for row in cursor.fetchall()]
     conn.close()
-    return rows
+    return cache_set(key, rows, ttl=30.0)
 
 def get_account_by_id(account_id: str) -> Optional[Dict]:
     conn = get_connection()
@@ -400,6 +412,7 @@ def add_or_update_account(account_data: Dict[str, Any]):
     """, data)
     conn.commit()
     conn.close()
+    invalidate_dashboard_cache()
 
 
 def update_account_growth_settings(
@@ -436,6 +449,7 @@ def update_account_growth_settings(
     cur.execute(f"UPDATE accounts SET {', '.join(sets)} WHERE id = ?", vals)
     conn.commit()
     conn.close()
+    invalidate_dashboard_cache()
     return get_account_by_id(account_id)
 
 def update_account_token(
@@ -462,6 +476,7 @@ def update_account_token(
         )
     conn.commit()
     conn.close()
+    invalidate_dashboard_cache()
     return get_account_by_id(account_id)
 
 
@@ -471,6 +486,7 @@ def delete_account(account_id: str):
     cursor.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
     conn.commit()
     conn.close()
+    invalidate_dashboard_cache()
 
 # Master Reel tracker operations
 def insert_or_update_reel(reel_data: Dict[str, Any]):
@@ -567,6 +583,7 @@ def record_broadcast_log(log_data: Dict[str, Any]) -> int:
     log_id = cursor.lastrowid
     conn.commit()
     conn.close()
+    invalidate_dashboard_cache()
     return log_id
 
 def update_broadcast_log(log_id: int, updates: Dict[str, Any]):
@@ -577,6 +594,7 @@ def update_broadcast_log(log_id: int, updates: Dict[str, Any]):
     cursor.execute(f"UPDATE broadcast_logs SET {set_clause} WHERE id = :log_id", updates)
     conn.commit()
     conn.close()
+    invalidate_dashboard_cache()
 
 def get_broadcast_logs_for_reel(reel_id: str) -> List[Dict]:
     conn = get_connection()
@@ -593,6 +611,10 @@ def get_broadcast_logs_for_reel(reel_id: str) -> List[Dict]:
     return rows
 
 def get_recent_broadcast_activity(limit: int = 100) -> List[Dict]:
+    key = _ck(f"broadcasts:{limit}")
+    cached = cache_get(key)
+    if cached is not None:
+        return cached
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute("""
@@ -605,16 +627,20 @@ def get_recent_broadcast_activity(limit: int = 100) -> List[Dict]:
     """, (limit,))
     rows = [dict(row) for row in cursor.fetchall()]
     conn.close()
-    return rows
+    return cache_set(key, rows, ttl=20.0)
 
 # Sources operations
 def get_monitored_sources() -> List[Dict]:
+    key = _ck("sources:all")
+    cached = cache_get(key)
+    if cached is not None:
+        return cached
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM monitored_sources WHERE is_active = 1 ORDER BY category, id")
     rows = [dict(row) for row in cursor.fetchall()]
     conn.close()
-    return rows
+    return cache_set(key, rows, ttl=30.0)
 
 def get_active_sources_by_type(source_type: str = "instagram_handle") -> List[Dict]:
     conn = get_connection()
@@ -653,6 +679,7 @@ def add_monitored_source(*args, **kwargs):
     """, (source_type, source_value.strip().lstrip("@"), category, target_account_id or category, auto_publish, niche_id))
     conn.commit()
     conn.close()
+    invalidate_dashboard_cache()
 
 def update_source_last_scraped(source_id: int, post_id: str):
     conn = get_connection()
@@ -665,6 +692,7 @@ def update_source_last_scraped(source_id: int, post_id: str):
     """, (post_id, now_str, source_id))
     conn.commit()
     conn.close()
+    invalidate_dashboard_cache()
 
 def delete_monitored_source(source_id: int):
     conn = get_connection()
@@ -672,34 +700,46 @@ def delete_monitored_source(source_id: int):
     cursor.execute("DELETE FROM monitored_sources WHERE id = ?", (source_id,))
     conn.commit()
     conn.close()
+    invalidate_dashboard_cache()
 
 def get_network_stats() -> Dict[str, Any]:
+    key = _ck("stats:network")
+    cached = cache_get(key)
+    if cached is not None:
+        return cached
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT COUNT(*) FROM accounts WHERE is_active = 1")
-    active_accounts = cursor.fetchone()[0]
-    cursor.execute("SELECT COUNT(*) FROM accounts")
-    total_accounts = cursor.fetchone()[0]
-    cursor.execute("SELECT COUNT(*) FROM reels_tracker")
-    total_reels = cursor.fetchone()[0]
-    cursor.execute("SELECT COUNT(*) FROM broadcast_logs")
-    total_broadcasts = cursor.fetchone()[0]
-    cursor.execute("SELECT COUNT(*) FROM broadcast_logs WHERE status = 'PUBLISHED'")
-    successful_broadcasts = cursor.fetchone()[0]
-    cursor.execute("SELECT COUNT(*) FROM monitored_sources WHERE is_active = 1")
-    monitored_sources_count = cursor.fetchone()[0]
+    # Single round-trip instead of 6 separate network round-trips to Neon Postgres
+    cursor.execute("""
+        SELECT
+            (SELECT COUNT(*) FROM accounts WHERE is_active = 1) AS active_accounts,
+            (SELECT COUNT(*) FROM accounts) AS total_accounts,
+            (SELECT COUNT(*) FROM reels_tracker) AS total_reels,
+            (SELECT COUNT(*) FROM broadcast_logs) AS total_broadcasts,
+            (SELECT COUNT(*) FROM broadcast_logs WHERE status = 'PUBLISHED') AS successful_broadcasts,
+            (SELECT COUNT(*) FROM monitored_sources WHERE is_active = 1) AS monitored_sources
+    """)
+    row = cursor.fetchone()
     conn.close()
-    
+
+    active_accounts = int(row[0] or 0) if row else 0
+    total_accounts = int(row[1] or 0) if row else 0
+    total_reels = int(row[2] or 0) if row else 0
+    total_broadcasts = int(row[3] or 0) if row else 0
+    successful_broadcasts = int(row[4] or 0) if row else 0
+    monitored_sources_count = int(row[5] or 0) if row else 0
+
     rate = round((successful_broadcasts / total_broadcasts * 100), 1) if total_broadcasts > 0 else 100.0
-    return {
+    res = {
         "active_accounts": active_accounts,
         "total_accounts": total_accounts,
         "total_reels": total_reels,
         "total_broadcasts": total_broadcasts,
         "successful_broadcasts": successful_broadcasts,
         "success_rate": rate,
-        "monitored_sources": monitored_sources_count
+        "monitored_sources": monitored_sources_count,
     }
+    return cache_set(key, res, ttl=20.0)
 
 # ==================== NICHE CLUSTER & POD OPERATIONS ====================
 
@@ -735,8 +775,13 @@ def create_or_update_niche(niche_data: Dict[str, Any]):
     """, payload)
     conn.commit()
     conn.close()
+    invalidate_dashboard_cache()
 
 def get_all_niches() -> List[Dict]:
+    key = _ck("niches:all")
+    cached = cache_get(key)
+    if cached is not None:
+        return cached
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute("""
@@ -745,11 +790,11 @@ def get_all_niches() -> List[Dict]:
                (SELECT COUNT(*) FROM accounts a WHERE a.niche_id = n.id) AS total_accounts,
                (SELECT COUNT(*) FROM monitored_sources s WHERE s.niche_id = n.id AND s.is_active = 1) AS total_sources
         FROM niches n
-        ORDER BY (CASE WHEN n.id = 'information' THEN 0 ELSE 1 END), n.name
+        ORDER BY (CASE WHEN n.id = 'ai_tech' THEN 0 ELSE 1 END), n.name
     """)
     rows = [dict(row) for row in cursor.fetchall()]
     conn.close()
-    return rows
+    return cache_set(key, rows, ttl=30.0)
 
 def get_niche_by_id(niche_id: str) -> Optional[Dict]:
     conn = get_connection()
@@ -767,23 +812,28 @@ def delete_niche(niche_id: str):
     cursor.execute("UPDATE monitored_sources SET niche_id = NULL WHERE niche_id = ?", (niche_id,))
     conn.commit()
     conn.close()
+    invalidate_dashboard_cache()
 
 def get_niche_cluster(niche_id: str, allow_placeholders: bool = False) -> Dict[str, Any]:
-    niche = get_niche_by_id(niche_id)
-    if not niche:
-        # Fallback to create it if requested
-        niche = {
-            "id": niche_id,
-            "name": niche_id.capitalize(),
-            "description": f"Automated cluster for {niche_id}",
-            "brand_color": "#ea580c",
-            "avatar_icon": "📁",
-            "default_hashtags": f"#{niche_id}",
-            "cta_text": f"Follow for more {niche_id} content!"
-        }
-    
+    key = _ck(f"cluster:{niche_id}:{int(bool(allow_placeholders))}")
+    cached = cache_get(key)
+    if cached is not None:
+        return cached
+
     conn = get_connection()
     cursor = conn.cursor()
+
+    cursor.execute("SELECT * FROM niches WHERE id = ?", (niche_id,))
+    nrow = cursor.fetchone()
+    niche = dict(nrow) if nrow else {
+        "id": niche_id,
+        "name": niche_id.capitalize(),
+        "description": f"Automated cluster for {niche_id}",
+        "brand_color": "#ea580c",
+        "avatar_icon": "📁",
+        "default_hashtags": f"#{niche_id}",
+        "cta_text": f"Follow for more {niche_id} content!"
+    }
 
     # 1. Connected destination accounts for this niche (strict isolation)
     cursor.execute("""
@@ -848,7 +898,7 @@ def get_niche_cluster(niche_id: str, allow_placeholders: bool = False) -> Dict[s
         }
     niche["automation_config"] = cfg
     
-    return {
+    res = {
         "niche": niche,
         "automation_config": cfg,
         "accounts": accounts,
@@ -857,6 +907,7 @@ def get_niche_cluster(niche_id: str, allow_placeholders: bool = False) -> Dict[s
         "total_accounts": len(accounts),
         "total_sources": len(sources)
     }
+    return cache_set(key, res, ttl=30.0)
 
 def save_niche_automation_config(niche_id: str, config: Dict[str, Any]) -> Dict[str, Any]:
     conn = get_connection()
@@ -871,6 +922,7 @@ def save_niche_automation_config(niche_id: str, config: Dict[str, Any]) -> Dict[
         cursor.execute("UPDATE niches SET default_hashtags = ? WHERE id = ?", (config["custom_hashtags"], niche_id))
     conn.commit()
     conn.close()
+    invalidate_dashboard_cache()
     return config
 
 def bulk_add_accounts_to_niche(niche_id: str, accounts: List[Dict[str, Any]]) -> int:
@@ -920,6 +972,7 @@ def bulk_add_sources_to_niche(niche_id: str, source_handles: List[str]) -> int:
         count += 1
     conn.commit()
     conn.close()
+    invalidate_dashboard_cache()
     return count
 
 
@@ -934,6 +987,7 @@ def clear_niche_sources(niche_id: str) -> int:
     deleted = cursor.rowcount
     conn.commit()
     conn.close()
+    invalidate_dashboard_cache()
     return deleted
 
 
