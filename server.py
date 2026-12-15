@@ -1706,6 +1706,20 @@ def start_scheduler_lifecycle():
         except Exception as e:
             logger.debug(f"Cache pre-warm skipped: {e}")
         try:
+            # On localhost dev (when PUBLIC_BASE_URL is not yet an HTTPS Render domain), pre-warm
+            # 1 persistent Cloudflare Edge tunnel so Meta Graph API can fetch local slides/stories immediately.
+            pub_base = str(getattr(settings, "PUBLIC_BASE_URL", "") or "")
+            if not pub_base.startswith("https://") or "localhost" in pub_base or "127.0.0.1" in pub_base:
+                from publisher.tunnel_service import ensure_tunnel_online, has_direct_cloudflared
+                if has_direct_cloudflared():
+                    tun_url = ensure_tunnel_online(port=int(os.getenv("PORT", "8000")))
+                    if tun_url:
+                        settings.PUBLIC_BASE_URL = tun_url
+                        os.environ["PUBLIC_BASE_URL"] = tun_url
+                        logger.info(f"Pre-warmed live Cloudflare HTTPS tunnel for Meta Graph API: {tun_url}")
+        except Exception as _tun_err:
+            logger.debug(f"Startup Cloudflare tunnel pre-warm skipped: {_tun_err}")
+        try:
             _cleanup_old_rendered_media(max_age_hours=72)
         except Exception:
             pass

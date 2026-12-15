@@ -284,18 +284,29 @@ class ContentHarvester:
         }
 
     def _stream_cdn_file(self, url: str, dest: Path, timeout: int = 30) -> Optional[Path]:
-        try:
-            with requests.get(url, headers=self.headers, stream=True, timeout=timeout) as r:
-                r.raise_for_status()
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                with open(dest, "wb") as f:
-                    for chunk in r.iter_content(chunk_size=65536):
-                        if chunk:
-                            f.write(chunk)
-            if dest.exists() and dest.stat().st_size > 1024:
-                return dest
-        except Exception as exc:
-            logger.warning(f"CDN stream download failed ({url[:60]}...): {exc}")
+        import time as _t
+        if not url:
+            return None
+        alt_url = re.sub(r"https://scontent-[^/]+\.cdninstagram\.com", "https://scontent.cdninstagram.com", url)
+        candidates = [url] if alt_url == url else [url, alt_url, url]
+        last_exc = None
+        for attempt, target_url in enumerate(candidates):
+            try:
+                with requests.get(target_url, headers=self.headers, stream=True, timeout=timeout) as r:
+                    r.raise_for_status()
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    with open(dest, "wb") as f:
+                        for chunk in r.iter_content(chunk_size=65536):
+                            if chunk:
+                                f.write(chunk)
+                if dest.exists() and dest.stat().st_size > 1024:
+                    return dest
+            except Exception as exc:
+                last_exc = exc
+                if attempt < len(candidates) - 1:
+                    _t.sleep(0.8 * (attempt + 1))
+        if last_exc:
+            logger.warning(f"CDN stream download failed after {len(candidates)} attempts ({url[:60]}...): {last_exc}")
         return None
 
     def download_media_3tier(

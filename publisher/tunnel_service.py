@@ -68,18 +68,39 @@ def is_url_reachable(url: str, timeout: float = 4.0) -> bool:
         return False
 
 
-def wait_for_tunnel_dns_ready(url: str, max_wait_s: float = 12.0) -> bool:
-    """Polls until the new trycloudflare.com hostname resolves cleanly without 530/502."""
+def wait_for_tunnel_dns_ready(url: str, max_wait_s: float = 25.0) -> bool:
+    """
+    Polls Cloudflare 1.1.1.1 DoH FIRST (never poisoning Windows local negative DNS cache!)
+    until the new trycloudflare.com hostname resolves globally, then verifies `/health` HTTP < 500.
+    """
+    host = url.replace("https://", "").replace("http://", "").split("/")[0].strip()
     deadline = time.time() + max_wait_s
+    # Give Cloudflare Edge ~3.5s after tunnel registration to publish DNS record
+    time.sleep(3.5)
+    doh_ok = False
     while time.time() < deadline:
         try:
-            res = requests.get(url, timeout=3.5)
-            if res.status_code and res.status_code not in (530, 502):
-                time.sleep(1.5)  # Edge resolver cushion before Meta crawler fetches
-                return True
+            doh = requests.get(
+                f"https://1.1.1.1/dns-query?name={host}&type=A",
+                headers={"accept": "application/dns-json"},
+                timeout=4.0,
+            ).json()
+            if doh.get("Status") == 0 and doh.get("Answer"):
+                doh_ok = True
+                break
         except Exception:
             pass
-        time.sleep(1.2)
+        time.sleep(1.5)
+
+    if doh_ok:
+        time.sleep(1.5)  # Cushion for Meta's crawler resolvers
+        try:
+            res = requests.get(f"{url.rstrip('/')}/health", timeout=5.0)
+            if res.status_code and res.status_code < 500:
+                return True
+        except Exception:
+            # Even if local ISP DNS lags behind 1.1.1.1, global DNS is live for Meta!
+            return True
     return False
 
 
@@ -125,8 +146,8 @@ def start_tunnel(port: int = 8000, startup_timeout_s: float = 35.0) -> Optional[
             logger.warning("Native `cloudflared` binary not found on PATH or ./bin/; relying on configured PUBLIC_BASE_URL.")
             return _load_persisted_tunnel_url() or None
 
-        logger.info(f"Starting Cloudflare Edge Tunnel on port {port} ({cf_bin})...")
-        cmd = [cf_bin, "tunnel", "--url", f"http://127.0.0.1:{port}"]
+        logger.info(f"Starting Cloudflare Edge Tunnel on port {port} ({cf_bin}, protocol=http2)...")
+        cmd = [cf_bin, "tunnel", "--protocol", "http2", "--url", f"http://127.0.0.1:{port}"]
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -137,10 +158,11 @@ def start_tunnel(port: int = 8000, startup_timeout_s: float = 35.0) -> Optional[
         _TUNNEL_PROC = proc
 
         found_url: Optional[str] = None
+        registered = False
         deadline = time.time() + startup_timeout_s
 
         def _reader() -> None:
-            nonlocal found_url
+            nonlocal found_url, registered
             if not proc.stdout:
                 return
             # Keep draining stdout after URL discovery so pipe never blocks cloudflared
@@ -149,10 +171,17 @@ def start_tunnel(port: int = 8000, startup_timeout_s: float = 35.0) -> Optional[
                     m = _TRYCLOUDFLARE_RE.search(line)
                     if m:
                         found_url = m.group(0)
+                if not registered and "registered tunnel connection" in line.lower():
+                    registered = True
 
         t = threading.Thread(target=_reader, daemon=True)
         t.start()
-        while time.time() < deadline and not found_url and proc.poll() is None:
+        url_found_at: Optional[float] = None
+        while time.time() < deadline and proc.poll() is None:
+            if found_url and url_found_at is None:
+                url_found_at = time.time()
+            if found_url and (registered or (time.time() - url_found_at) >= 6.0):
+                break
             time.sleep(0.25)
 
         if found_url:
