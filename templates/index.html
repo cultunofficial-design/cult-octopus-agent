@@ -177,6 +177,38 @@
     .orange-gradient-btn:hover {
       background-color: #B5542B;
     }
+    .settings-tab-active {
+      color: #1C1917 !important;
+      border-bottom: 2px solid #C86237 !important;
+      font-weight: 700 !important;
+      outline: none !important;
+    }
+    .settings-tab-idle {
+      color: #78716C !important;
+      border-bottom: 2px solid transparent !important;
+      font-weight: 500 !important;
+      outline: none !important;
+    }
+    .settings-tab-idle:hover {
+      color: #1C1917 !important;
+    }
+    .provider-seg-active {
+      background-color: #FFFFFF !important;
+      color: #1C1917 !important;
+      border: 1px solid #C86237 !important;
+      box-shadow: 0 1px 3px rgba(200, 98, 55, 0.14) !important;
+      font-weight: 700 !important;
+    }
+    .provider-seg-idle {
+      background-color: transparent !important;
+      color: #57534E !important;
+      border: 1px solid transparent !important;
+      font-weight: 600 !important;
+    }
+    .provider-seg-idle:hover {
+      background-color: rgba(255, 255, 255, 0.7) !important;
+      color: #1C1917 !important;
+    }
   </style>
 </head>
 <body class="flex min-h-screen overflow-x-hidden no-scrollbar">
@@ -2597,354 +2629,414 @@
     </div>
   </div>
 </div>
-      <!-- ==================== TAB 7: SETTINGS & META GRAPH API ==================== -->
-      <section id="view_settings" class="space-y-6 hidden">
-        <!-- Section 1: AI & LLM Brain Intelligence Provider -->
-        <div class="cloud-card rounded-lg p-5 space-y-4">
-          <div class="border-b border-[#E8DCD1] pb-3 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+      <!-- ==================== TAB 7: SETTINGS & RUNTIME CONFIGURATION ==================== -->
+      <section id="view_settings" class="w-full space-y-5 hidden pb-10">
+
+        <!-- TOP HEADER: Clean Executive Title, Live Infrastructure Status & Underline Tabs -->
+        <div class="bg-white border border-[#E2D9CE] rounded-xl shadow-[0_1px_3px_rgba(28,25,23,0.04)] overflow-hidden">
+          <div class="px-6 pt-5 pb-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
             <div>
-              <div class="flex items-center gap-2">
-                <span class="text-base">🧠</span>
-                <h3 class="text-sm font-bold text-[#1C1917]">AI & LLM Brain Intelligence Provider</h3>
-                <span id="llmStatusBadge" class="text-[10px] px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">● Brain Active</span>
+              <div class="flex items-center gap-2.5">
+                <h3 class="text-base font-bold text-[#1C1917] tracking-tight">System Settings</h3>
+                <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-[#FAF3EC] text-[#9E441B] font-semibold border border-[#E8D5C4]">Encrypted Neon Vault</span>
               </div>
-              <p class="text-xs text-[#78716C] mt-0.5">Connect your preferred LLM (xAI Grok, OpenAI ChatGPT, Anthropic Claude, Google Gemini, or Custom local models). This serves as the brain that understands video context, generates high-CTR headlines, and writes 3-paragraph viral captions.</p>
+              <p class="text-xs text-[#78716C] mt-1">Configure AI models, bot integrations, multi-page growth limits, and cloud deployment links. Changes persist live in Neon Postgres.</p>
             </div>
-            <div class="flex items-center gap-2">
-              <button onclick="testLlmConnection()" id="btnTestLlm" class="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#F3EDE4] border border-[#E8DCD1] text-xs font-bold text-[#1C1917] rounded-md transition flex items-center gap-1.5 shadow-2xs">
-                <span>⚡</span>
-                <span>Test Brain Connection</span>
-              </button>
-              <button onclick="saveLlmSettings()" class="orange-gradient-btn px-4 py-1.5 text-white font-bold text-xs rounded-md shadow-sm">
-                Save LLM Settings
-              </button>
-            </div>
-          </div>
 
-          <!-- Provider Selector Tiles -->
-          <div class="space-y-2">
-            <label class="block text-[10px] font-bold text-[#78716C] uppercase tracking-wider">Select AI Brain Provider:</label>
-            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-2.5">
-              <!-- Groq (Free Tier / LPU) -->
-              <button type="button" onclick="selectLlmProvider('groq')" id="providerBtn_groq" 
-                class="p-3 rounded-lg border border-[#E8DCD1] bg-[#FAF8F5] text-left hover:border-[#C86237]/40 transition space-y-1">
-                <div class="flex items-center justify-between">
-                  <span class="font-bold text-xs text-[#1C1917]">Groq Cloud</span>
-                  <span class="text-[9px] px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 font-bold">FREE TIER</span>
-                </div>
-                <div class="text-[10px] text-[#78716C]">Llama 3.3 70B & 3.1 8B</div>
-              </button>
-
-              <!-- Ollama (Local) -->
-              <button type="button" onclick="selectLlmProvider('ollama')" id="providerBtn_ollama" 
-                class="p-3 rounded-lg border border-[#E8DCD1] bg-[#FAF8F5] text-left hover:border-[#C86237]/40 transition space-y-1">
-                <div class="flex items-center justify-between">
-                  <span class="font-bold text-xs text-[#1C1917]">Ollama</span>
-                  <span class="text-xs">🦙</span>
-                </div>
-                <div class="text-[10px] text-[#78716C]">Local Open Models</div>
-              </button>
-
-              <!-- Grok -->
-              <button type="button" onclick="selectLlmProvider('grok')" id="providerBtn_grok" 
-                class="p-3 rounded-lg border border-[#E8DCD1] bg-[#FAF8F5] text-left hover:border-[#C86237]/40 transition space-y-1">
-                <div class="flex items-center justify-between">
-                  <span class="font-bold text-xs text-[#1C1917]">xAI Grok</span>
-                  <span class="text-xs">⚡</span>
-                </div>
-                <div class="text-[10px] text-[#78716C]">Grok-2 & Grok-Beta</div>
-              </button>
-
-              <!-- OpenAI -->
-              <button type="button" onclick="selectLlmProvider('openai')" id="providerBtn_openai" 
-                class="p-3 rounded-lg border border-[#E8DCD1] bg-[#FAF8F5] text-left hover:border-[#C86237]/40 transition space-y-1">
-                <div class="flex items-center justify-between">
-                  <span class="font-bold text-xs text-[#1C1917]">OpenAI</span>
-                  <span class="text-xs">🤖</span>
-                </div>
-                <div class="text-[10px] text-[#78716C]">GPT-4o & GPT-4o-mini</div>
-              </button>
-
-              <!-- Claude -->
-              <button type="button" onclick="selectLlmProvider('claude')" id="providerBtn_claude" 
-                class="p-3 rounded-lg border border-[#E8DCD1] bg-[#FAF8F5] text-left hover:border-[#C86237]/40 transition space-y-1">
-                <div class="flex items-center justify-between">
-                  <span class="font-bold text-xs text-[#1C1917]">Claude</span>
-                  <span class="text-xs">🎭</span>
-                </div>
-                <div class="text-[10px] text-[#78716C]">Claude 3.5 Sonnet</div>
-              </button>
-
-              <!-- Gemini -->
-              <button type="button" onclick="selectLlmProvider('gemini')" id="providerBtn_gemini" 
-                class="p-3 rounded-lg border border-[#E8DCD1] bg-[#FAF8F5] text-left hover:border-[#C86237]/40 transition space-y-1">
-                <div class="flex items-center justify-between">
-                  <span class="font-bold text-xs text-[#1C1917]">Gemini</span>
-                  <span class="text-xs">✨</span>
-                </div>
-                <div class="text-[10px] text-[#78716C]">Gemini 1.5 & 2.0</div>
-              </button>
-
-              <!-- Custom / Local -->
-              <button type="button" onclick="selectLlmProvider('custom')" id="providerBtn_custom" 
-                class="p-3 rounded-lg border border-[#E8DCD1] bg-[#FAF8F5] text-left hover:border-[#C86237]/40 transition space-y-1">
-                <div class="flex items-center justify-between">
-                  <span class="font-bold text-xs text-[#1C1917]">Custom / vLLM</span>
-                  <span class="text-xs">💻</span>
-                </div>
-                <div class="text-[10px] text-[#78716C]">Custom OpenAI URL</div>
+            <!-- Live Runtime Health Strip (Monochrome dots, crisp spacing) -->
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <span id="settingsHealthDb" class="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-md bg-[#FAF8F5] text-[#57534E] font-medium border border-[#E5DDD3] whitespace-nowrap">
+                <span class="w-1.5 h-1.5 rounded-full bg-stone-400"></span>Database
+              </span>
+              <span id="settingsHealthEnc" class="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-md bg-[#FAF8F5] text-[#57534E] font-medium border border-[#E5DDD3] whitespace-nowrap">
+                <span class="w-1.5 h-1.5 rounded-full bg-stone-400"></span>Vault
+              </span>
+              <span id="settingsHealthMedia" class="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-md bg-[#FAF8F5] text-[#57534E] font-medium border border-[#E5DDD3] whitespace-nowrap">
+                <span class="w-1.5 h-1.5 rounded-full bg-stone-400"></span>Media Engine
+              </span>
+              <span id="settingsHealthApify" class="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-md bg-[#FAF8F5] text-[#57534E] font-medium border border-[#E5DDD3] whitespace-nowrap">
+                <span class="w-1.5 h-1.5 rounded-full bg-stone-400"></span>Apify
+              </span>
+              <span id="settingsHealthTg" class="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-md bg-[#FAF8F5] text-[#57534E] font-medium border border-[#E5DDD3] whitespace-nowrap">
+                <span class="w-1.5 h-1.5 rounded-full bg-stone-400"></span>Telegram
+              </span>
+              <button type="button" id="settingsHealthRefreshBtn" onclick="loadSettingsHealthRibbon()" class="h-7 w-7 inline-flex items-center justify-center rounded-md bg-[#FAF8F5] hover:bg-[#F3EDE4] border border-[#E5DDD3] text-[#57534E] hover:text-[#1C1917] transition cursor-pointer" title="Refresh System Health">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
               </button>
             </div>
           </div>
 
-          <!-- Provider Specific Configuration Grid -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
-            <!-- Model Dropdown -->
-            <div>
-              <label class="block text-[10px] font-bold text-[#78716C] mb-1">Model Name</label>
-              <div class="flex gap-1.5">
-                <select id="llmModelSelect" class="flex-1 bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-1.5 text-xs font-semibold text-[#1C1917] focus:outline-none focus:border-[#C86237]">
-                  <!-- Populated by JS -->
+          <!-- Clean Underline Section Tabs -->
+          <div class="px-6 border-t border-[#F0EAE2] bg-[#FCFAF8] flex items-center justify-between gap-4 overflow-x-auto">
+            <div class="flex items-center gap-6">
+              <button type="button" id="settingsFilter_all" onclick="filterSettingsGroup('all')" class="py-2.5 text-xs transition cursor-pointer whitespace-nowrap settings-tab-active">All Settings</button>
+              <button type="button" id="settingsFilter_ai" onclick="filterSettingsGroup('ai')" class="py-2.5 text-xs transition cursor-pointer whitespace-nowrap settings-tab-idle">AI &amp; Vision</button>
+              <button type="button" id="settingsFilter_integrations" onclick="filterSettingsGroup('integrations')" class="py-2.5 text-xs transition cursor-pointer whitespace-nowrap settings-tab-idle">Apify &amp; Telegram</button>
+              <button type="button" id="settingsFilter_cloud" onclick="filterSettingsGroup('cloud')" class="py-2.5 text-xs transition cursor-pointer whitespace-nowrap settings-tab-idle">Cloud &amp; Meta</button>
+              <button type="button" id="settingsFilter_growth" onclick="filterSettingsGroup('growth')" class="py-2.5 text-xs transition cursor-pointer whitespace-nowrap settings-tab-idle">Growth &amp; Safety</button>
+            </div>
+            <span class="hidden md:inline text-[11px] text-[#78716C] whitespace-nowrap">Render requires only 4 env vars · All credentials below sync live</span>
+          </div>
+        </div>
+
+        <!-- SECTION 1 (FULL WIDTH END-TO-END): AI BRAIN, COPYWRITER & VISION QA -->
+        <div id="settingsSectionAi" data-settings-group="ai" class="w-full bg-white border border-[#E2D9CE] rounded-xl shadow-[0_1px_3px_rgba(28,25,23,0.04)] overflow-hidden">
+          <!-- Card Header -->
+          <div class="px-6 py-4 border-b border-[#EFE8DF] flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <div class="w-9 h-9 rounded-lg bg-[#FAF3EC] border border-[#E8D5C4] flex items-center justify-center text-[#C86237] shrink-0">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 3.104v5.714a2.25 2.25 0 01-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 014.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0112 15a9.065 9.065 0 00-6.23-.693L5 14.5m14.8.8l1.402 1.402c1.232 1.232.65 3.318-1.067 3.611A48.309 48.309 0 0112 21c-2.773 0-5.491-.235-8.135-.687-1.718-.293-2.3-2.379-1.067-3.61L5 14.5"/></svg>
+              </div>
+              <div>
+                <div class="flex items-center gap-2.5">
+                  <h4 class="text-sm font-bold text-[#1C1917]">AI Brain &amp; Copywriter</h4>
+                  <span id="llmStatusBadge" class="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">Active</span>
+                </div>
+                <p class="text-xs text-[#78716C] mt-0.5">Primary language model powering viral hooks, original niche captions, anti-spam copywriting, and automated first comments.</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button type="button" onclick="testLlmConnection()" id="btnTestLlm" class="h-8 px-3.5 bg-white hover:bg-[#FAF8F5] border border-[#D9CFC2] text-xs font-semibold text-[#1C1917] rounded-lg transition cursor-pointer whitespace-nowrap">
+                Test Connection
+              </button>
+              <button type="button" onclick="saveLlmSettings()" class="orange-gradient-btn h-8 px-4 text-white font-semibold text-xs rounded-lg cursor-pointer whitespace-nowrap">
+                Save AI Settings
+              </button>
+            </div>
+          </div>
+
+          <!-- LLM Configuration Body -->
+          <div class="px-6 py-5 space-y-5">
+            <!-- Full-Width Single-Row Segmented Provider Control -->
+            <div class="space-y-2">
+              <label class="block text-[11px] font-semibold text-[#57534E] uppercase tracking-wider">Model Provider</label>
+              <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 p-1.5 rounded-lg bg-[#F6F1EB] border border-[#E6DDD2]">
+                <button type="button" onclick="selectLlmProvider('groq')" id="providerBtn_groq" class="py-2 px-3 rounded-md text-xs transition cursor-pointer flex items-center justify-center gap-1.5 provider-seg-active">
+                  <span>Groq</span><span class="text-[9px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold uppercase">Free</span>
+                </button>
+                <button type="button" onclick="selectLlmProvider('gemini')" id="providerBtn_gemini" class="py-2 px-3 rounded-md text-xs transition cursor-pointer text-center provider-seg-idle">Gemini</button>
+                <button type="button" onclick="selectLlmProvider('openai')" id="providerBtn_openai" class="py-2 px-3 rounded-md text-xs transition cursor-pointer text-center provider-seg-idle">OpenAI</button>
+                <button type="button" onclick="selectLlmProvider('claude')" id="providerBtn_claude" class="py-2 px-3 rounded-md text-xs transition cursor-pointer text-center provider-seg-idle">Claude</button>
+                <button type="button" onclick="selectLlmProvider('grok')" id="providerBtn_grok" class="py-2 px-3 rounded-md text-xs transition cursor-pointer text-center provider-seg-idle">xAI Grok</button>
+                <button type="button" onclick="selectLlmProvider('ollama')" id="providerBtn_ollama" class="py-2 px-3 rounded-md text-xs transition cursor-pointer text-center provider-seg-idle">Ollama</button>
+                <button type="button" onclick="selectLlmProvider('custom')" id="providerBtn_custom" class="py-2 px-3 rounded-md text-xs transition cursor-pointer text-center provider-seg-idle">Custom</button>
+              </div>
+            </div>
+
+            <!-- Generous 3-Column Input Row -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label class="block text-xs font-semibold text-[#44403C] mb-1.5">Model</label>
+                <div class="flex gap-2">
+                  <select id="llmModelSelect" class="w-full h-9 bg-[#FAF8F5] border border-[#DBD2C6] rounded-lg px-3 text-xs font-medium text-[#1C1917] focus:outline-none focus:border-[#C86237] focus:bg-white transition"></select>
+                  <input id="llmCustomModelInput" type="text" placeholder="Custom model ID..." class="hidden flex-1 h-9 bg-[#FAF8F5] border border-[#DBD2C6] rounded-lg px-3 text-xs text-[#1C1917]">
+                </div>
+              </div>
+              <div>
+                <div class="flex justify-between items-center mb-1.5">
+                  <label class="text-xs font-semibold text-[#44403C]">API Key</label>
+                  <button type="button" onclick="toggleApiKeyVisibility()" class="text-[11px] text-[#C86237] hover:underline font-semibold cursor-pointer">Show / Hide</button>
+                </div>
+                <input id="llmApiKeyInput" type="password" placeholder="gsk_... / sk-... / AIza..." class="w-full h-9 bg-[#FAF8F5] border border-[#DBD2C6] rounded-lg px-3 text-xs font-mono text-[#1C1917] focus:outline-none focus:border-[#C86237] focus:bg-white transition">
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-[#44403C] mb-1.5">Base Endpoint URL</label>
+                <input id="llmBaseUrlInput" type="text" placeholder="https://api.groq.com/openai/v1" class="w-full h-9 bg-[#FAF8F5] border border-[#DBD2C6] rounded-lg px-3 text-xs font-mono text-[#1C1917] focus:outline-none focus:border-[#C86237] focus:bg-white transition">
+              </div>
+            </div>
+            <div id="llmTestResult" class="hidden p-3 rounded-lg text-xs font-medium"></div>
+          </div>
+
+          <!-- Integrated Vision QA & Auto-Crop Sub-Section (Full-Width Clean Footer Band) -->
+          <div class="px-6 py-4 bg-[#FCFAF8] border-t border-[#EFE8DF] space-y-3.5">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5">
+                <svg class="w-4 h-4 text-[#C86237] shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                <span class="text-xs font-bold text-[#1C1917]">Vision QA &amp; Slide Auto-Crop</span>
+                <span id="geminiVisionStatusBadge" class="text-[11px] px-2.5 py-0.5 rounded-full bg-stone-100 text-stone-600 font-semibold border border-stone-200 whitespace-nowrap">Checking...</span>
+                <span class="hidden sm:inline text-[11px] text-[#78716C]">Gemini Flash primary with automatic Groq Llama-4 Vision failover</span>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button type="button" onclick="testGeminiVisionKey()" id="btnTestGeminiVision" class="h-8 px-3 bg-white hover:bg-[#FAF8F5] border border-[#D9CFC2] text-xs font-semibold text-[#1C1917] rounded-lg transition cursor-pointer whitespace-nowrap">
+                  Test Vision
+                </button>
+                <button type="button" onclick="saveGeminiVisionSettings()" class="orange-gradient-btn h-8 px-3.5 text-white font-semibold text-xs rounded-lg cursor-pointer whitespace-nowrap">
+                  Save Vision
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+              <div class="md:col-span-3">
+                <label class="block text-xs font-semibold text-[#44403C] mb-1.5">Vision Model</label>
+                <select id="geminiVisionModelSelect" class="w-full h-9 bg-white border border-[#DBD2C6] rounded-lg px-3 text-xs font-medium text-[#1C1917] focus:outline-none focus:border-[#C86237]">
+                  <option value="gemini-2.0-flash" selected>gemini-2.0-flash (Fastest)</option>
+                  <option value="gemini-1.5-flash">gemini-1.5-flash (Stable)</option>
+                  <option value="gemini-1.5-pro">gemini-1.5-pro (High Precision)</option>
                 </select>
-                <input id="llmCustomModelInput" type="text" placeholder="Or type model..." class="hidden flex-1 bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-1.5 text-xs text-[#1C1917]">
               </div>
-            </div>
-
-            <!-- API Key -->
-            <div>
-              <div class="flex justify-between items-center mb-1">
-                <label class="text-[10px] font-bold text-[#78716C]">API Key</label>
-                <button type="button" onclick="toggleApiKeyVisibility()" class="text-[10px] text-[#C86237] hover:underline">Show/Hide</button>
+              <div class="md:col-span-5">
+                <div class="flex justify-between items-center mb-1.5">
+                  <label class="text-xs font-semibold text-[#44403C]">Gemini Vision API Key</label>
+                  <button type="button" onclick="toggleGeminiKeyVisibility()" class="text-[11px] text-[#C86237] hover:underline font-semibold cursor-pointer">Show / Hide</button>
+                </div>
+                <input id="settingGeminiVisionKey" type="password" placeholder="AIzaSy... (leave blank to keep active)" class="w-full h-9 bg-white border border-[#DBD2C6] rounded-lg px-3 text-xs font-mono text-[#1C1917] focus:outline-none focus:border-[#C86237]">
               </div>
-              <input id="llmApiKeyInput" type="password" placeholder="Enter API Key (xai-... / sk-... / etc.)" 
-                class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-1.5 text-xs font-mono text-[#1C1917] focus:outline-none focus:border-[#C86237]">
-            </div>
-
-            <!-- Base URL (Customizable) -->
-            <div>
-              <label class="block text-[10px] font-bold text-[#78716C] mb-1">Base Endpoint URL</label>
-              <input id="llmBaseUrlInput" type="text" placeholder="https://api.x.ai/v1" 
-                class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-1.5 text-xs font-mono text-[#1C1917] focus:outline-none focus:border-[#C86237]">
-            </div>
-          </div>
-
-          <!-- Test Handshake Result Banner -->
-          <div id="llmTestResult" class="hidden p-3 rounded-md text-xs font-semibold"></div>
-        </div>
-
-        <!-- Section 0: Global Apify Batched Scraping Engine (1 Token -> All Niches & All Source Pages) -->
-        <div class="cloud-card rounded-lg p-5 space-y-4">
-          <div class="border-b border-[#E8DCD1] pb-3 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-            <div>
-              <div class="flex items-center gap-2 flex-wrap">
-                <span class="text-base">⚡</span>
-                <h3 class="text-sm font-bold text-[#1C1917]">Global Apify Scraping Engine (1 Token ➔ All Niches &amp; All Source Pages)</h3>
-                <span id="apifyStatusBadge" class="text-[10px] px-2 py-0.5 rounded bg-amber-50 text-amber-700 font-bold border border-amber-200">● Checking...</span>
-              </div>
-              <p class="text-xs text-[#78716C] mt-0.5">One Apify API token scrapes all active left-side source pages across every niche in a single batched call (3 posts/page, 2-day window, zero-cost CDN cache, $5/mo free-tier cap).</p>
-            </div>
-            <div class="flex items-center gap-2 shrink-0 flex-wrap">
-              <button type="button" onclick="testApifyTokenUI()" class="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#F3EDE4] border border-[#E8DCD1] text-xs font-bold text-[#1C1917] rounded-md transition whitespace-nowrap">
-                🔍 Test Token
-              </button>
-              <button type="button" onclick="runGlobalApifyScrapeAllUI()" class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-xs font-bold text-emerald-800 rounded-md transition whitespace-nowrap">
-                ⚡ Scrape All Niches
-              </button>
-              <button type="button" onclick="saveApifySettingsUI()" class="orange-gradient-btn px-4 py-1.5 text-white font-bold text-xs rounded-md shadow-sm whitespace-nowrap">
-                Save Apify Token
-              </button>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-            <div class="md:col-span-6">
-              <label class="block text-[10px] font-bold text-[#78716C] uppercase tracking-wider mb-1">Global Apify API Token (APIFY_TOKEN)</label>
-              <input id="apifyTokenInput" type="password" placeholder="apify_api_..." class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-1.5 text-xs font-mono text-[#1C1917] focus:outline-none focus:border-[#C86237]">
-            </div>
-            <div class="md:col-span-2">
-              <label class="block text-[10px] font-bold text-[#78716C] uppercase tracking-wider mb-1">Posts / Page</label>
-              <input id="apifyResultsLimitInput" type="number" min="1" max="10" value="3" class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-1.5 text-xs font-mono font-bold text-[#1C1917]">
-            </div>
-            <div class="md:col-span-2">
-              <label class="block text-[10px] font-bold text-[#78716C] uppercase tracking-wider mb-1">Age Filter</label>
-              <input id="apifyNewerThanInput" type="text" value="2 days" class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-1.5 text-xs font-mono text-[#1C1917]">
-            </div>
-            <div class="md:col-span-2">
-              <label class="block text-[10px] font-bold text-[#78716C] uppercase tracking-wider mb-1">Monthly Budget</label>
-              <div id="apifyBudgetReadout" class="bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-1.5 text-[11px] font-mono text-[#1C1917]">$0.00 / $5.00</div>
-            </div>
-          </div>
-          <div id="apifyTestResult" class="hidden p-2.5 rounded-md text-xs font-semibold"></div>
-        </div>
-
-        <!-- Section A: Meta Graph API 1-Click Login & Permanent Token Connector -->
-        <div class="cloud-card rounded-lg p-6 space-y-5">
-          <div class="border-b border-[#E8DCD1] pb-3 flex flex-wrap justify-between items-center gap-2">
-            <div>
-              <h3 class="text-base font-bold text-[#1C1917] flex items-center gap-2">
-                <span>🚀 Meta 1-Click Login & Permanent Access Token Connector</span>
-                <span id="metaTokenBadge" class="text-[10px] px-2.5 py-0.5 rounded-full font-bold border bg-gray-100 text-gray-600 border-gray-200">● Checking Status...</span>
-              </h3>
-              <p class="text-xs text-[#78716C] mt-0.5">Eliminate manual token copying forever. Authenticate once via Meta OAuth to automatically generate <strong>Permanent Page Tokens</strong> that never expire.</p>
-            </div>
-            <button onclick="start1ClickMetaLogin()" class="orange-gradient-btn px-5 py-2.5 text-white font-bold text-xs rounded-md shadow-sm flex items-center gap-2 hover:opacity-95 transition">
-              <span>🔗 1-Click Login with Meta</span>
-            </button>
-          </div>
-
-          <!-- OAuth App Credentials Row -->
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-3 bg-[#FAF8F5] p-3.5 rounded-md border border-[#E8DCD1]">
-            <div>
-              <label class="block text-[11px] font-bold text-[#1C1917] mb-1">Meta App ID</label>
-              <input id="metaAppIdInput" type="text" placeholder="e.g. 1657425335920029" 
-                class="w-full bg-white border border-[#E8DCD1] rounded px-3 py-1.5 text-xs text-[#1C1917] font-mono focus:outline-none focus:border-[#C86237]">
-            </div>
-            <div>
-              <label class="block text-[11px] font-bold text-[#1C1917] mb-1">Meta App Secret</label>
-              <input id="metaAppSecretInput" type="password" placeholder="From Meta App Dashboard > Basic" 
-                class="w-full bg-white border border-[#E8DCD1] rounded px-3 py-1.5 text-xs text-[#1C1917] font-mono focus:outline-none focus:border-[#C86237]">
-            </div>
-            <div class="flex items-end">
-              <button onclick="saveMetaAppCredentials()" class="w-full py-1.5 bg-[#FAF8F5] hover:bg-[#F3EDE4] border border-[#E8DCD1] text-xs font-bold text-[#1C1917] rounded transition">
-                💾 Save App Credentials
-              </button>
-            </div>
-          </div>
-
-          <!-- Manual / Existing Token Quick Upgrade -->
-          <div class="space-y-3">
-            <div class="flex justify-between items-center">
-              <label class="block text-xs font-bold text-[#1C1917]">Or Paste Any Token (Short-Lived or System) & Auto-Convert to Permanent</label>
-              <span id="metaTokenLongevity" class="text-[11px] font-mono text-[#78716C]"></span>
-            </div>
-            <div class="flex gap-3">
-              <input id="metaDiscoveryToken" type="password" placeholder="EAAB..." 
-                class="flex-1 bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-4 py-2 text-xs text-[#1C1917] font-mono focus:outline-none focus:border-[#C86237]">
-              <button onclick="testMetaToken()" class="px-4 py-2 bg-[#FAF8F5] hover:bg-[#F3EDE4] border border-[#E8DCD1] text-xs font-bold text-[#1C1917] rounded-md transition">
-                🔍 Test Health
-              </button>
-              <button onclick="upgradeTokenToPermanent()" class="orange-gradient-btn px-5 py-2 text-white font-bold text-xs rounded-md shadow-sm whitespace-nowrap">
-                ⚡ Convert to Permanent & Import All
-              </button>
-            </div>
-            <div id="tokenHealthResult" class="text-xs hidden p-3 rounded-md"></div>
-          </div>
-
-          <!-- Discovered Pages Preview Container -->
-          <div id="discoveredPagesContainer" class="hidden p-4 bg-[#FAF8F5] border border-[#E8DCD1] rounded-md space-y-3">
-            <div class="flex justify-between items-center">
-              <div class="text-xs font-bold text-[#1C1917]" id="discoveredHeader">Discovered Accounts (0)</div>
-              <button onclick="confirmBulkImport()" class="orange-gradient-btn px-4 py-1.5 text-white font-bold text-xs rounded-lg">
-                Import All Discovered Accounts
-              </button>
-            </div>
-            <div id="discoveredList" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2"></div>
-          </div>
-        </div>
-
-        <!-- Section B: Telegram Bot Setup & Activation -->
-        <div class="cloud-card rounded-lg p-6 space-y-4">
-          <div class="border-b border-[#E8DCD1] pb-3 flex justify-between items-center">
-            <div>
-              <h3 class="text-base font-bold text-[#1C1917] flex items-center gap-2">
-                <span>📱 Telegram Bot Remote Controller & Mobile Pipeline</span>
-                <span id="tgBotStatusBadge" class="text-[10px] px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">● Checking Bot...</span>
-              </h3>
-              <p class="text-xs text-[#78716C] mt-0.5">Control your 20-page network directly from your phone. Paste your Bot Token below to activate 24/7 autonomous monitoring & 1-tap inbound reel sharing.</p>
-            </div>
-            <button onclick="pingTelegramBot()" class="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#F3EDE4] border border-[#E8DCD1] text-xs font-bold text-[#1C1917] rounded-md transition flex items-center gap-1.5 shadow-2xs">
-              <span>📡</span>
-              <span>Ping Bot</span>
-            </button>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label class="block text-xs font-bold text-[#1C1917] mb-1">Telegram Bot Token (from @BotFather)</label>
-              <input id="settingTelegramToken" type="text" placeholder="e.g. 7894561230:AAHq_..." 
-                class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3.5 py-2 text-xs font-mono text-[#1C1917] focus:outline-none focus:border-[#C86237]">
-              <span class="text-[10px] text-[#78716C] mt-1 block">Create a bot on Telegram via @BotFather in 10 seconds and paste its API token here.</span>
-            </div>
-            <div>
-              <label class="block text-xs font-bold text-[#1C1917] mb-1">Telegram Chat ID (Optional)</label>
-              <input id="settingTelegramChatId" type="text" placeholder="e.g. 987654321 (auto-captured when you send /start)" 
-                class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3.5 py-2 text-xs font-mono text-[#1C1917] focus:outline-none focus:border-[#C86237]">
-              <span class="text-[10px] text-[#78716C] mt-1 block">Leave blank to auto-detect: message @OctopusAgentBot on Telegram and it connects automatically.</span>
-            </div>
-          </div>
-          <div class="flex items-center gap-3 pt-2">
-            <button onclick="testTelegramConnection()" id="btnActivateTelegramBot" class="orange-gradient-btn px-6 py-2.5 text-white font-bold text-xs rounded-md shadow-sm transition hover:opacity-95 flex items-center gap-2">
-              <span>⚡</span>
-              <span>Save Token & Activate Bot</span>
-            </button>
-            <div id="tgActivationAlert" class="text-xs font-semibold text-emerald-700 hidden"></div>
-          </div>
-        </div>
-
-        <!-- Section C: Gemini Multimodal Vision & Reel Render Key -->
-        <div class="cloud-card rounded-lg p-6 space-y-4">
-          <div class="border-b border-[#E8DCD1] pb-3 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-            <div>
-              <div class="flex items-center gap-2">
-                <span class="text-base">👁️</span>
-                <h3 class="text-base font-bold text-[#1C1917]">Gemini Multimodal Vision &amp; Reel Render Key</h3>
-                <span id="geminiVisionStatusBadge" class="text-[10px] px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">● Checking Vision...</span>
-              </div>
-              <p class="text-xs text-[#78716C] mt-0.5">Powers the autonomous backend vision worker. When Telegram reels or competitor posts arrive, Gemini Vision inspects keyframes, detects exact on-screen hooks, context, crops competitor headers, and renders your Cult brand aesthetic.</p>
-            </div>
-            <div class="flex items-center gap-2">
-              <button type="button" onclick="testGeminiVisionKey()" id="btnTestGeminiVision" class="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#F3EDE4] border border-[#E8DCD1] text-xs font-bold text-[#1C1917] rounded-md transition flex items-center gap-1.5 shadow-2xs">
-                <span>⚡</span>
-                <span>Test Gemini Key</span>
-              </button>
-              <button type="button" onclick="saveGeminiVisionSettings()" class="orange-gradient-btn px-4 py-1.5 text-white font-bold text-xs rounded-md shadow-sm">
-                Save Vision Key
-              </button>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <!-- Model Selection -->
-            <div>
-              <label class="block text-xs font-bold text-[#1C1917] mb-1">Vision Model</label>
-              <select id="geminiVisionModelSelect" class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3.5 py-2 text-xs font-semibold text-[#1C1917] focus:outline-none focus:border-[#C86237]">
-                <option value="gemini-1.5-flash" selected>gemini-1.5-flash (Recommended · Fast Multimodal)</option>
-                <option value="gemini-2.0-flash">gemini-2.0-flash (Next-Gen Multimodal Vision)</option>
-                <option value="gemini-1.5-pro">gemini-1.5-pro (High Precision Deep Reasoning)</option>
-              </select>
-              <span class="text-[10px] text-[#78716C] mt-1 block">Flash models process video frames in ~300ms for instant background rendering.</span>
-            </div>
-
-            <!-- Gemini API Key Input -->
-            <div>
-              <div class="flex justify-between items-center mb-1">
-                <label class="text-xs font-bold text-[#1C1917]">Gemini API Key</label>
-                <button type="button" onclick="toggleGeminiKeyVisibility()" class="text-[10px] text-[#C86237] hover:underline font-semibold">Show/Hide</button>
-              </div>
-              <input id="settingGeminiVisionKey" type="password" placeholder="AIzaSy... (leave blank to keep current key)" 
-                class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3.5 py-2 text-xs font-mono text-[#1C1917] focus:outline-none focus:border-[#C86237]">
-              <span class="text-[10px] text-[#78716C] mt-1 block">Get a free key from Google AI Studio (aistudio.google.com).</span>
-            </div>
-
-            <!-- Autonomous Pipeline Features -->
-            <div>
-              <label class="block text-xs font-bold text-[#1C1917] mb-1">Backend Autonomous Execution</label>
-              <div class="space-y-1.5 pt-1">
-                <label class="flex items-center gap-2 text-xs text-[#1C1917] cursor-pointer">
-                  <input type="checkbox" id="geminiAutoCropCheck" checked class="accent-[#C86237] rounded">
-                  <span class="font-medium">Auto-Crop Competitor Headers</span>
+              <div class="md:col-span-4 flex flex-wrap items-center gap-5 h-9">
+                <label class="inline-flex items-center gap-2 text-xs text-[#1C1917] cursor-pointer select-none">
+                  <input type="checkbox" id="geminiAutoCropCheck" checked class="accent-[#C86237] w-4 h-4 rounded cursor-pointer">
+                  <span class="font-medium">Auto-Crop Headers</span>
                 </label>
-                <label class="flex items-center gap-2 text-xs text-[#1C1917] cursor-pointer">
-                  <input type="checkbox" id="geminiNeonHighlightsCheck" checked class="accent-[#C86237] rounded">
-                  <span class="font-medium">Dynamic Neon Theme Highlights</span>
+                <label class="inline-flex items-center gap-2 text-xs text-[#1C1917] cursor-pointer select-none">
+                  <input type="checkbox" id="geminiNeonHighlightsCheck" checked class="accent-[#C86237] w-4 h-4 rounded cursor-pointer">
+                  <span class="font-medium">Dynamic Accent</span>
                 </label>
               </div>
             </div>
+            <div id="geminiVisionAlert" class="text-xs font-medium hidden p-3 rounded-lg"></div>
+          </div>
+        </div>
+
+        <!-- SECTION 2 (FULL WIDTH): GLOBAL APIFY SCRAPER & TELEGRAM BOT -->
+        <div id="settingsSectionIntegrations" data-settings-group="integrations" class="w-full space-y-5">
+
+          <!-- Card 2: Global Apify Batched Scraper (Full-Width End-to-End) -->
+          <div class="w-full bg-white border border-[#E2D9CE] rounded-xl shadow-[0_1px_3px_rgba(28,25,23,0.04)] overflow-hidden">
+            <div class="px-6 py-4 border-b border-[#EFE8DF] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div class="flex items-center gap-3 flex-1 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-[#FAF3EC] border border-[#E8D5C4] flex items-center justify-center text-[#C86237] shrink-0">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 13.5l10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75z"/></svg>
+                </div>
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2.5">
+                    <h4 class="text-sm font-bold text-[#1C1917] whitespace-nowrap">Global Apify Scraper</h4>
+                    <span id="apifyStatusBadge" class="text-[11px] px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 font-semibold border border-amber-200 whitespace-nowrap">Checking...</span>
+                  </div>
+                  <p class="text-xs text-[#78716C] mt-0.5 truncate">One global token scrapes all active source accounts in a single batched run ($5/mo guard).</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button type="button" onclick="testApifyTokenUI()" class="h-8 px-3.5 bg-white hover:bg-[#FAF8F5] border border-[#D9CFC2] text-xs font-semibold text-[#1C1917] rounded-lg transition cursor-pointer whitespace-nowrap">Test Token</button>
+                <button type="button" onclick="runGlobalApifyScrapeAllUI()" class="h-8 px-3.5 bg-[#FAF3EC] hover:bg-[#F3E5D8] border border-[#E8D5C4] text-xs font-semibold text-[#9E441B] rounded-lg transition cursor-pointer whitespace-nowrap">Run Batched Scrape</button>
+                <button type="button" onclick="saveApifySettingsUI()" class="orange-gradient-btn h-8 px-4 text-white font-semibold text-xs rounded-lg cursor-pointer whitespace-nowrap">Save Apify</button>
+              </div>
+            </div>
+
+            <div class="px-6 py-5 space-y-3">
+              <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+                <div class="md:col-span-6">
+                  <div class="flex justify-between items-center mb-1.5">
+                    <label class="text-xs font-semibold text-[#44403C]">Apify API Token (APIFY_TOKEN)</label>
+                    <button type="button" onclick="toggleInputPassword('apifyTokenInput')" class="text-[11px] text-[#C86237] hover:underline font-semibold cursor-pointer">Show / Hide</button>
+                  </div>
+                  <input id="apifyTokenInput" type="password" placeholder="apify_api_... (leave blank to keep active)" class="w-full h-9 bg-[#FAF8F5] border border-[#DBD2C6] rounded-lg px-3 text-xs font-mono text-[#1C1917] focus:outline-none focus:border-[#C86237] focus:bg-white transition">
+                </div>
+                <div class="md:col-span-2">
+                  <label class="block text-xs font-semibold text-[#44403C] mb-1.5">Posts / Page</label>
+                  <input id="apifyResultsLimitInput" type="number" min="1" max="10" value="3" class="w-full h-9 bg-[#FAF8F5] border border-[#DBD2C6] rounded-lg px-3 text-xs font-mono font-semibold text-[#1C1917] focus:outline-none focus:border-[#C86237] focus:bg-white transition">
+                </div>
+                <div class="md:col-span-2">
+                  <label class="block text-xs font-semibold text-[#44403C] mb-1.5">Age Window</label>
+                  <input id="apifyNewerThanInput" type="text" value="2 days" class="w-full h-9 bg-[#FAF8F5] border border-[#DBD2C6] rounded-lg px-3 text-xs font-mono text-[#1C1917] focus:outline-none focus:border-[#C86237] focus:bg-white transition">
+                </div>
+                <div class="md:col-span-2">
+                  <label class="block text-xs font-semibold text-[#44403C] mb-1.5">Monthly Spend</label>
+                  <div id="apifyBudgetReadout" class="h-9 flex items-center bg-[#FAF8F5] border border-[#DBD2C6] rounded-lg px-3 text-xs font-mono font-semibold text-[#1C1917] truncate">$0.00 / $5.00</div>
+                </div>
+              </div>
+              <div id="apifyTestResult" class="hidden p-3 rounded-lg text-xs font-medium"></div>
+            </div>
           </div>
 
-          <!-- Alert / Status Result Banner -->
-          <div id="geminiVisionAlert" class="text-xs font-semibold hidden p-3 rounded-md"></div>
+          <!-- Card 3: Telegram Bot Command Center (Full-Width End-to-End) -->
+          <div class="w-full bg-white border border-[#E2D9CE] rounded-xl shadow-[0_1px_3px_rgba(28,25,23,0.04)] overflow-hidden">
+            <div class="px-6 py-4 border-b border-[#EFE8DF] flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-[#FAF3EC] border border-[#E8D5C4] flex items-center justify-center text-[#C86237] shrink-0">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5"/></svg>
+                </div>
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2.5">
+                    <h4 class="text-sm font-bold text-[#1C1917] whitespace-nowrap">Telegram Bot &amp; Mobile Alerts</h4>
+                    <span id="tgBotStatusBadge" class="text-[11px] px-2.5 py-0.5 rounded-full bg-stone-100 text-stone-600 font-semibold border border-stone-200 whitespace-nowrap">Checking...</span>
+                  </div>
+                  <p class="text-xs text-[#78716C] mt-0.5">Human-in-the-loop mobile reel sharing, 1-tap niche dispatch, and real-time Meta/Apify status alerts.</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button type="button" onclick="pingTelegramBot()" class="h-8 px-3.5 bg-white hover:bg-[#FAF8F5] border border-[#D9CFC2] text-xs font-semibold text-[#1C1917] rounded-lg transition cursor-pointer whitespace-nowrap">Send Ping</button>
+                <button type="button" onclick="testTelegramConnection()" id="btnActivateTelegramBot" class="orange-gradient-btn h-8 px-4 text-white font-semibold text-xs rounded-lg cursor-pointer whitespace-nowrap">Save &amp; Activate Bot</button>
+              </div>
+            </div>
+
+            <div class="px-6 py-5 space-y-3">
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <div class="flex justify-between items-center mb-1.5">
+                    <label class="text-xs font-semibold text-[#44403C]">Bot Token (from @BotFather)</label>
+                    <button type="button" onclick="toggleInputPassword('settingTelegramToken')" class="text-[11px] text-[#C86237] hover:underline font-semibold cursor-pointer">Show / Hide</button>
+                  </div>
+                  <input id="settingTelegramToken" type="password" placeholder="7894561230:AAHq_..." class="w-full h-9 bg-[#FAF8F5] border border-[#DBD2C6] rounded-lg px-3 text-xs font-mono text-[#1C1917] focus:outline-none focus:border-[#C86237] focus:bg-white transition">
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-[#44403C] mb-1.5">Chat ID <span class="font-normal text-[#78716C]">(optional — auto-captured on /start)</span></label>
+                  <input id="settingTelegramChatId" type="text" placeholder="Auto-captures when you message your bot" class="w-full h-9 bg-[#FAF8F5] border border-[#DBD2C6] rounded-lg px-3 text-xs font-mono text-[#1C1917] focus:outline-none focus:border-[#C86237] focus:bg-white transition">
+                </div>
+              </div>
+              <div id="tgActivationAlert" class="text-xs font-medium text-emerald-700 hidden"></div>
+            </div>
+          </div>
+
         </div>
+
+        <!-- SECTION 3 (FULL WIDTH): CLOUD BACKEND LINK & META GRAPH OAUTH -->
+        <div id="settingsSectionCloud" data-settings-group="cloud" class="w-full space-y-5">
+
+          <!-- Card 4: Cloud Backend Link (Full-Width End-to-End) -->
+          <div class="w-full bg-white border border-[#E2D9CE] rounded-xl shadow-[0_1px_3px_rgba(28,25,23,0.04)] overflow-hidden">
+            <div class="px-6 py-4 border-b border-[#EFE8DF] flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-[#FAF3EC] border border-[#E8D5C4] flex items-center justify-center text-[#C86237] shrink-0">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 15a4.5 4.5 0 004.5 4.5H18a3.75 3.75 0 001.332-7.257 3 3 0 00-3.758-3.848 5.25 5.25 0 00-10.233 2.33A4.502 4.502 0 002.25 15z"/></svg>
+                </div>
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2.5">
+                    <h4 class="text-sm font-bold text-[#1C1917] whitespace-nowrap">Cloud Backend Link</h4>
+                    <span id="cloudBackendModeBadge" class="text-[11px] px-2.5 py-0.5 rounded-full bg-[#FAF8F5] text-[#57534E] font-semibold border border-[#E2D9CE] whitespace-nowrap">Localhost</span>
+                  </div>
+                  <p class="text-xs text-[#78716C] mt-0.5">Connect your Vercel frontend dashboard to your Render FastAPI backend API with optional key authentication.</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button type="button" onclick="resetCloudBackendLocalUI()" class="h-8 px-3 bg-white hover:bg-[#FAF8F5] border border-[#D9CFC2] text-xs font-semibold text-[#57534E] rounded-lg transition cursor-pointer whitespace-nowrap">Reset Local</button>
+                <button type="button" onclick="testCloudBackendHealthUI()" class="h-8 px-3.5 bg-white hover:bg-[#FAF8F5] border border-[#D9CFC2] text-xs font-semibold text-[#1C1917] rounded-lg transition cursor-pointer whitespace-nowrap">Test Health</button>
+                <button type="button" onclick="saveCloudBackendConfigUI()" class="orange-gradient-btn h-8 px-4 text-white font-semibold text-xs rounded-lg cursor-pointer whitespace-nowrap">Save &amp; Connect</button>
+              </div>
+            </div>
+
+            <div class="px-6 py-5 space-y-3">
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label class="block text-xs font-semibold text-[#44403C] mb-1.5">Render Backend URL <span class="font-normal text-[#78716C]">(leave blank for current host)</span></label>
+                  <input id="cloudBackendUrlInput" type="text" placeholder="https://octopus-agent-api.onrender.com" class="w-full h-9 bg-[#FAF8F5] border border-[#DBD2C6] rounded-lg px-3 text-xs font-mono text-[#1C1917] focus:outline-none focus:border-[#C86237] focus:bg-white transition">
+                </div>
+                <div>
+                  <div class="flex justify-between items-center mb-1.5">
+                    <label class="text-xs font-semibold text-[#44403C]">Dashboard API Key (X-Octopus-Key)</label>
+                    <button type="button" onclick="toggleInputPassword('cloudDashboardKeyInput')" class="text-[11px] text-[#C86237] hover:underline font-semibold cursor-pointer">Show / Hide</button>
+                  </div>
+                  <input id="cloudDashboardKeyInput" type="password" placeholder="Optional DASHBOARD_API_KEY configured on Render" class="w-full h-9 bg-[#FAF8F5] border border-[#DBD2C6] rounded-lg px-3 text-xs font-mono text-[#1C1917] focus:outline-none focus:border-[#C86237] focus:bg-white transition">
+                </div>
+              </div>
+              <div id="cloudBackendResult" class="hidden p-3 rounded-lg text-xs font-medium"></div>
+            </div>
+          </div>
+
+          <!-- Card 5: Meta Graph OAuth & Permanent Token Connector (Full-Width End-to-End) -->
+          <div class="w-full bg-white border border-[#E2D9CE] rounded-xl shadow-[0_1px_3px_rgba(28,25,23,0.04)] overflow-hidden">
+            <div class="px-6 py-4 border-b border-[#EFE8DF] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div class="flex items-center gap-3 flex-1 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-[#FAF3EC] border border-[#E8D5C4] flex items-center justify-center text-[#C86237] shrink-0">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244"/></svg>
+                </div>
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2.5">
+                    <h4 class="text-sm font-bold text-[#1C1917] whitespace-nowrap">Meta Graph API &amp; Token Connector</h4>
+                    <span id="metaTokenBadge" class="text-[11px] px-2.5 py-0.5 rounded-full font-semibold border bg-stone-100 text-stone-600 border-stone-200 whitespace-nowrap">Checking...</span>
+                  </div>
+                  <p id="metaTokenLongevity" class="text-xs text-[#78716C] mt-0.5 truncate">Authenticate via Meta OAuth or upgrade a System User token to permanent page access.</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button type="button" onclick="testMetaToken()" class="h-8 px-3.5 bg-white hover:bg-[#FAF8F5] border border-[#D9CFC2] text-xs font-semibold text-[#1C1917] rounded-lg transition cursor-pointer whitespace-nowrap">Test Token</button>
+                <button type="button" onclick="start1ClickMetaLogin()" class="h-8 px-3.5 bg-[#FAF3EC] hover:bg-[#F3E5D8] border border-[#E8D5C4] text-xs font-semibold text-[#9E441B] rounded-lg transition cursor-pointer whitespace-nowrap">1-Click Meta Login</button>
+                <button type="button" onclick="upgradeTokenToPermanent()" class="orange-gradient-btn h-8 px-4 text-white font-semibold text-xs rounded-lg cursor-pointer whitespace-nowrap">Upgrade &amp; Import</button>
+              </div>
+            </div>
+
+            <div class="px-6 py-5 space-y-4">
+              <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+                <div class="md:col-span-6">
+                  <div class="flex justify-between items-center mb-1.5">
+                    <label class="text-xs font-semibold text-[#44403C]">Meta User or Business Manager System Token</label>
+                    <button type="button" onclick="toggleInputPassword('metaDiscoveryToken')" class="text-[11px] text-[#C86237] hover:underline font-semibold cursor-pointer">Show / Hide</button>
+                  </div>
+                  <input id="metaDiscoveryToken" type="password" placeholder="EAAG... / IGAA..." class="w-full h-9 bg-[#FAF8F5] border border-[#DBD2C6] rounded-lg px-3 text-xs font-mono text-[#1C1917] focus:outline-none focus:border-[#C86237] focus:bg-white transition">
+                </div>
+                <div class="md:col-span-2">
+                  <label class="block text-xs font-semibold text-[#44403C] mb-1.5">Meta App ID</label>
+                  <input id="metaAppIdInput" type="text" placeholder="App ID" class="w-full h-9 bg-[#FAF8F5] border border-[#DBD2C6] rounded-lg px-3 text-xs font-mono text-[#1C1917] focus:outline-none focus:border-[#C86237] focus:bg-white transition">
+                </div>
+                <div class="md:col-span-3">
+                  <label class="block text-xs font-semibold text-[#44403C] mb-1.5">Meta App Secret</label>
+                  <input id="metaAppSecretInput" type="password" placeholder="App Dashboard > Basic" class="w-full h-9 bg-[#FAF8F5] border border-[#DBD2C6] rounded-lg px-3 text-xs font-mono text-[#1C1917] focus:outline-none focus:border-[#C86237] focus:bg-white transition">
+                </div>
+                <div class="md:col-span-1">
+                  <button type="button" onclick="saveMetaAppCredentials()" class="w-full h-9 bg-white hover:bg-[#FAF8F5] border border-[#D9CFC2] text-xs font-semibold text-[#1C1917] rounded-lg transition cursor-pointer">Save</button>
+                </div>
+              </div>
+
+              <div id="tokenHealthResult" class="text-xs hidden p-3 rounded-lg"></div>
+
+              <!-- Discovered Pages Preview Container -->
+              <div id="discoveredPagesContainer" class="hidden p-4 bg-[#FAF8F5] border border-[#E6DDD2] rounded-lg space-y-3">
+                <div class="flex justify-between items-center gap-2">
+                  <div class="text-xs font-bold text-[#1C1917]" id="discoveredHeader">Discovered Accounts (0)</div>
+                  <button type="button" onclick="confirmBulkImport()" class="orange-gradient-btn h-7 px-3.5 text-white font-semibold text-xs rounded-md cursor-pointer">
+                    Import All Accounts
+                  </button>
+                </div>
+                <div id="discoveredList" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"></div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- SECTION 4 (FULL WIDTH END-TO-END): 10+ PAGE GROWTH & ANTI-BAN CONTROLS -->
+        <div id="settingsSectionGrowth" data-settings-group="growth" class="w-full bg-white border border-[#E2D9CE] rounded-xl shadow-[0_1px_3px_rgba(28,25,23,0.04)] overflow-hidden">
+          <div class="px-6 py-4 border-b border-[#EFE8DF] flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <div class="w-9 h-9 rounded-lg bg-[#FAF3EC] border border-[#E8D5C4] flex items-center justify-center text-[#C86237] shrink-0">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z"/></svg>
+              </div>
+              <div>
+                <div class="flex items-center gap-2.5 flex-wrap">
+                  <h4 class="text-sm font-bold text-[#1C1917]">10+ Page Growth &amp; Anti-Ban Controls</h4>
+                  <span id="growthWaveCountPill" class="text-[11px] px-2.5 py-0.5 rounded-full bg-[#FAF8F5] text-[#57534E] font-semibold border border-[#E2D9CE]">0 Waves</span>
+                  <span id="growthWinnerCountPill" class="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">0 Winners</span>
+                </div>
+                <p class="text-xs text-[#78716C] mt-0.5">Per-account warm-up ramp, reach health gate, content sub-angle pool, brand accent color, and automated first-comment debate trigger.</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button type="button" onclick="loadGrowthSafetyControlsUI()" class="h-8 px-3.5 bg-white hover:bg-[#FAF8F5] border border-[#D9CFC2] text-xs font-semibold text-[#1C1917] rounded-lg transition cursor-pointer whitespace-nowrap">Refresh</button>
+              <button type="button" onclick="triggerGrowthProcessWavesUI()" class="h-8 px-3.5 bg-[#FAF3EC] hover:bg-[#F3E5D8] border border-[#E8D5C4] text-xs font-semibold text-[#9E441B] rounded-lg transition cursor-pointer whitespace-nowrap">Process Due Waves</button>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="bg-[#FCFAF8] border-b border-[#EFE8DF] text-[11px] font-semibold text-[#78716C] uppercase tracking-wider">
+                  <th class="py-3 px-6">Destination Page</th>
+                  <th class="py-3 px-4">Warm-Up Policy</th>
+                  <th class="py-3 px-4">Health Gate</th>
+                  <th class="py-3 px-4">Content Pool</th>
+                  <th class="py-3 px-4">Brand Accent</th>
+                  <th class="py-3 px-6 text-right">Auto 1st Comment</th>
+                </tr>
+              </thead>
+              <tbody id="growthAccountsTableBody" class="divide-y divide-[#F2ECE4] text-xs">
+                <tr>
+                  <td colspan="6" class="py-8 text-center text-[#78716C]">Loading connected accounts from Neon Postgres...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="growthSaveFeedback" class="hidden mx-6 my-3 text-xs font-medium px-3 py-2 rounded-lg"></div>
+        </div>
+
       </section>
 
     </div>
@@ -3308,7 +3400,7 @@
       sources: { title: "Sources", sub: "24/7 Competitor Monitoring & Auto-Branding" },
       reels: { title: "Reels", sub: "Rendered 9:16 Vertical Video Vault" },
       broadcasts: { title: "Activity", sub: "Live Per-Account Publishing History" },
-      settings: { title: "Settings", sub: "Auto-Discovery Wizard & Network Configuration" },
+      settings: { title: "Settings", sub: "API Keys, Bots, 10+ Page Growth & Cloud Vault" },
       scheduler: { title: "Schedule", sub: "Automated peak-hour reel publication staggered across accounts with anti-burst safety guards." }
 
     };
@@ -3407,17 +3499,20 @@
       if (tabKey === 'scheduler') {
         loadSchedulerView();
       }
-      if (tabKey === 'settings') {
-        loadApifySettingsUI();
-      }
 
       if (tabKey === 'analytics') {
         loadAnalyticsView();
       }
 
       if (tabKey === 'settings') {
+        loadSettingsHealthRibbon();
         loadLlmSettings();
         loadGeminiSettings();
+        loadApifySettingsUI();
+        loadTelegramStatus();
+        loadCloudBackendConfigUI();
+        loadGrowthSafetyControlsUI();
+        if (typeof initMetaAuthStatus === 'function') initMetaAuthStatus();
       }
     }
 
@@ -6705,11 +6800,11 @@
         }
         if (badge) {
           if (data.configured) {
-            badge.className = "text-[10px] px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold border border-emerald-200";
-            badge.innerText = "● Apify Active (All Niches)";
+            badge.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 whitespace-nowrap";
+            badge.innerText = "Active";
           } else {
-            badge.className = "text-[10px] px-2 py-0.5 rounded bg-amber-50 text-amber-700 font-bold border border-amber-200";
-            badge.innerText = "● Token Required";
+            badge.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 font-semibold border border-amber-200 whitespace-nowrap";
+            badge.innerText = "Token Required";
           }
         }
       } catch (e) {
@@ -7100,7 +7195,7 @@
 
         const badge = document.getElementById("llmStatusBadge");
         if (badge) {
-          badge.innerText = `● ${cfg.provider_display_name || selectedLlmProvider.toUpperCase()} Active`;
+          badge.innerText = `${cfg.provider_display_name || selectedLlmProvider.toUpperCase()} · Active`;
         }
       } catch (e) {
         console.error("Error loading LLM settings:", e);
@@ -7114,11 +7209,8 @@
       providers.forEach(p => {
         const btn = document.getElementById(`providerBtn_${p}`);
         if (btn) {
-          if (p === providerKey) {
-            btn.className = "p-3 rounded-lg border-2 border-[#C86237] bg-[#F7EFE9] text-left transition space-y-1 shadow-2xs ring-2 ring-[#C86237]/20";
-          } else {
-            btn.className = "p-3 rounded-lg border border-[#E8DCD1] bg-[#FAF8F5] text-left hover:border-[#C86237]/40 transition space-y-1";
-          }
+          btn.classList.toggle("provider-seg-active", p === providerKey);
+          btn.classList.toggle("provider-seg-idle", p !== providerKey);
         }
       });
 
@@ -7213,7 +7305,7 @@
         testRes.innerText = `❌ Error: ${e.message}`;
       } finally {
         btn.disabled = false;
-        btn.innerHTML = `<span>⚡</span><span>Test Brain Connection</span>`;
+        btn.innerText = "Test Connection";
       }
     }
 
@@ -7235,16 +7327,16 @@
 
         if (data.has_key) {
           if (badge) {
-            badge.className = "text-[10px] px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold border border-emerald-200";
-            badge.innerText = `● Vision Active (${data.model || "gemini-1.5-flash"})`;
+            badge.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 whitespace-nowrap";
+            badge.innerText = `Active (${data.model || "gemini-1.5-flash"})`;
           }
           if (keyInp) {
-            keyInp.placeholder = `${data.masked_key} (Saved in .env)`;
+            keyInp.placeholder = `${data.masked_key} (Saved in Neon Vault)`;
           }
         } else {
           if (badge) {
-            badge.className = "text-[10px] px-2 py-0.5 rounded bg-stone-100 text-stone-600 font-semibold border border-stone-200";
-            badge.innerText = "○ Local Fallback (No Gemini Key)";
+            badge.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-stone-100 text-stone-600 font-semibold border border-stone-200 whitespace-nowrap";
+            badge.innerText = "Groq Failover Only";
           }
           if (keyInp) {
             keyInp.placeholder = "AIzaSy... (Paste Google Gemini API Key)";
@@ -7320,7 +7412,7 @@
           alertBox.innerText = `❌ Test failed: ${err.message}`;
         }
       } finally {
-        if (btn) btn.innerText = "⚡ Test Gemini Key";
+        if (btn) btn.innerText = "Test Vision";
       }
     }
 
@@ -7328,6 +7420,246 @@
       const inp = document.getElementById("settingGeminiVisionKey");
       if (inp) {
         inp.type = inp.type === "password" ? "text" : "password";
+      }
+    }
+
+    // ==================== SETTINGS CONTROL CENTER HELPERS (HEALTH / FILTER / CLOUD / GROWTH) ====================
+    function toggleInputPassword(inputId) {
+      const inp = document.getElementById(inputId);
+      if (inp) inp.type = inp.type === "password" ? "text" : "password";
+    }
+
+    function filterSettingsGroup(group) {
+      const keys = ["all", "ai", "integrations", "cloud", "growth"];
+      keys.forEach(k => {
+        const btn = document.getElementById(`settingsFilter_${k}`);
+        if (!btn) return;
+        btn.classList.toggle("settings-tab-active", k === group);
+        btn.classList.toggle("settings-tab-idle", k !== group);
+      });
+
+      const secAi = document.getElementById("settingsSectionAi");
+      const secInt = document.getElementById("settingsSectionIntegrations");
+      const secCloud = document.getElementById("settingsSectionCloud");
+      const secGrowth = document.getElementById("settingsSectionGrowth");
+      if (secAi) secAi.classList.toggle("hidden", group !== "all" && group !== "ai");
+      if (secInt) secInt.classList.toggle("hidden", group !== "all" && group !== "integrations");
+      if (secCloud) secCloud.classList.toggle("hidden", group !== "all" && group !== "cloud");
+      if (secGrowth) secGrowth.classList.toggle("hidden", group !== "all" && group !== "growth");
+    }
+
+    async function loadSettingsHealthRibbon() {
+      const setPill = (id, ok, okText, warnText) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const dot = ok ? "bg-emerald-500" : "bg-amber-500";
+        const tone = ok
+          ? "bg-emerald-50/70 text-emerald-800 border-emerald-200/90"
+          : "bg-amber-50/70 text-amber-800 border-amber-200/90";
+        el.className = `inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-md font-medium border whitespace-nowrap ${tone}`;
+        el.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${dot}"></span>${escapeHtml(ok ? okText : warnText)}`;
+      };
+      try {
+        const res = await fetch("/health");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const h = await res.json();
+        const isNeon = String(h.db_backend || "").includes("postgres");
+        setPill("settingsHealthDb", !!h.db_ok, isNeon ? "Neon Postgres" : "SQLite Local", "DB Offline");
+        setPill("settingsHealthEnc", !!h.token_encryption, "AES-128 Vault", "Unencrypted");
+        setPill("settingsHealthMedia", !!(h.ffmpeg_ok && h.fonts_ok), "FFmpeg & Fonts", "Media Warning");
+        setPill("settingsHealthApify", !!h.apify_configured, "Apify Active", "Apify Missing");
+        setPill("settingsHealthTg", !!h.telegram_polling, "Telegram Live", "Bot Idle");
+      } catch (e) {
+        setPill("settingsHealthDb", false, "", "API Unreachable");
+      }
+    }
+
+    function loadCloudBackendConfigUI() {
+      const urlInp = document.getElementById("cloudBackendUrlInput");
+      const keyInp = document.getElementById("cloudDashboardKeyInput");
+      const badge = document.getElementById("cloudBackendModeBadge");
+      const savedBase = (localStorage.getItem("OCTOPUS_API_BASE") || "").trim();
+      const savedKey = (localStorage.getItem("OCTOPUS_API_KEY") || "").trim();
+      if (urlInp) urlInp.value = savedBase;
+      if (keyInp) keyInp.value = savedKey;
+      if (badge) {
+        if (savedBase) {
+          badge.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 whitespace-nowrap";
+          badge.innerText = "Cloud Connected";
+        } else {
+          badge.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-[#FAF8F5] text-[#57534E] font-semibold border border-[#E2D9CE] whitespace-nowrap";
+          badge.innerText = "Same Host (Local)";
+        }
+      }
+    }
+
+    async function testCloudBackendHealthUI() {
+      const urlInp = document.getElementById("cloudBackendUrlInput");
+      const keyInp = document.getElementById("cloudDashboardKeyInput");
+      const box = document.getElementById("cloudBackendResult");
+      const base = (urlInp?.value || "").trim().replace(/\/+$/, "");
+      const key = (keyInp?.value || "").trim();
+      const target = base ? `${base}/health` : "/health";
+      if (box) {
+        box.className = "p-2 rounded-md text-[11px] font-semibold bg-[#FAF8F5] border border-[#D1C7BA] text-[#57534E] block";
+        box.innerText = `Checking ${target}...`;
+      }
+      try {
+        const headers = key ? { "X-Octopus-Key": key } : {};
+        const res = await fetch(target, { headers });
+        const data = await res.json();
+        if (res.ok && data.status === "ok") {
+          box.className = "p-2 rounded-md text-[11px] font-semibold bg-emerald-50 border border-emerald-200 text-emerald-800 block";
+          box.innerText = `✅ Connected! Backend DB: ${data.db_backend || "ok"} · Encryption: ${data.token_encryption ? "ON" : "OFF"}`;
+        } else {
+          box.className = "p-2 rounded-md text-[11px] font-semibold bg-rose-50 border border-rose-200 text-rose-800 block";
+          box.innerText = `❌ Backend responded with HTTP ${res.status}`;
+        }
+      } catch (e) {
+        box.className = "p-2 rounded-md text-[11px] font-semibold bg-rose-50 border border-rose-200 text-rose-800 block";
+        box.innerText = `❌ Connection failed: ${e.message}`;
+      }
+    }
+
+    function saveCloudBackendConfigUI() {
+      const base = (document.getElementById("cloudBackendUrlInput")?.value || "").trim();
+      const key = (document.getElementById("cloudDashboardKeyInput")?.value || "").trim();
+      if (typeof window.octopusSetBackend === "function") {
+        window.octopusSetBackend(base, key);
+      }
+    }
+
+    function resetCloudBackendLocalUI() {
+      if (typeof window.octopusSetBackend === "function") {
+        window.octopusSetBackend("", "");
+      }
+    }
+
+    async function loadGrowthSafetyControlsUI() {
+      const tbody = document.getElementById("growthAccountsTableBody");
+      const wavePill = document.getElementById("growthWaveCountPill");
+      const winPill = document.getElementById("growthWinnerCountPill");
+      if (!tbody) return;
+      try {
+        const res = await fetch("/api/growth/overview");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const pages = data.pages || [];
+        const waves = data.wave_queue || [];
+        const winners = data.winners || [];
+        if (wavePill) wavePill.innerText = `${waves.length} Wave${waves.length === 1 ? "" : "s"}`;
+        if (winPill) winPill.innerText = `${winners.length} Winner${winners.length === 1 ? "" : "s"}`;
+
+        if (!pages.length) {
+          tbody.innerHTML = `<tr><td colspan="6" class="py-5 text-center text-[#78716C] text-xs">No destination pages connected yet. Add one in Accounts or Niche Pods.</td></tr>`;
+          return;
+        }
+
+        const subAngles = [
+          { v: "", l: "General" },
+          { v: "breaking_ai", l: "Breaking AI" },
+          { v: "ai_tools", l: "AI Tools" },
+          { v: "robotics", l: "Robotics" },
+          { v: "startups", l: "Startups" },
+          { v: "tech_clips", l: "Tech Clips" }
+        ];
+
+        tbody.innerHTML = pages.map(p => {
+          const id = escapeHtml(p.id);
+          const handle = escapeHtml(p.handle || p.id);
+          const niche = escapeHtml(p.niche_id || "ai_tech");
+          const warmup = p.warmup_mode || "auto";
+          const health = p.account_health_status || "green";
+          const angle = p.sub_angle || "";
+          const color = p.brand_color || "#CCFF00";
+          const firstCmt = p.auto_first_comment ? "checked" : "";
+          const cap = p.effective_policy ? `${p.effective_policy.max_posts_per_day || 4}/d` : "";
+          const healthBg = health === "green" ? "bg-emerald-50 text-emerald-800 border-emerald-200" : (health === "warning" ? "bg-amber-50 text-amber-800 border-amber-200" : "bg-rose-50 text-rose-800 border-rose-200");
+
+          return `
+            <tr class="hover:bg-[#FAF8F5]/80 transition">
+              <td class="py-3.5 px-6">
+                <div class="font-semibold text-[#1C1917] leading-tight">${handle}</div>
+                <div class="text-[11px] text-[#78716C] font-mono mt-0.5">${niche}${cap ? ` · cap ${cap}` : ""}</div>
+              </td>
+              <td class="py-3.5 px-4">
+                <select onchange="saveAccountGrowthSetting('${id}', { warmup_mode: this.value })" class="h-8 bg-[#FAF8F5] border border-[#DBD2C6] rounded-md px-2.5 text-xs font-medium text-[#1C1917] focus:outline-none focus:border-[#C86237]">
+                  <option value="auto" ${warmup === "auto" ? "selected" : ""}>Auto Ramp</option>
+                  <option value="established" ${warmup === "established" ? "selected" : ""}>Established</option>
+                </select>
+              </td>
+              <td class="py-3.5 px-4">
+                <select onchange="saveAccountGrowthSetting('${id}', { account_health_status: this.value })" class="h-8 border rounded-md px-2.5 text-xs font-semibold ${healthBg} focus:outline-none">
+                  <option value="green" ${health === "green" ? "selected" : ""}>Healthy</option>
+                  <option value="warning" ${health === "warning" ? "selected" : ""}>Warning</option>
+                  <option value="paused" ${health === "paused" ? "selected" : ""}>Paused</option>
+                </select>
+              </td>
+              <td class="py-3.5 px-4">
+                <select onchange="saveAccountGrowthSetting('${id}', { sub_angle: this.value })" class="h-8 bg-[#FAF8F5] border border-[#DBD2C6] rounded-md px-2.5 text-xs font-medium text-[#1C1917] focus:outline-none focus:border-[#C86237]">
+                  ${subAngles.map(a => `<option value="${a.v}" ${angle === a.v ? "selected" : ""}>${a.l}</option>`).join("")}
+                </select>
+              </td>
+              <td class="py-3.5 px-4">
+                <label class="inline-flex items-center gap-2 cursor-pointer px-2 py-1 rounded-md border border-[#E6DDD2] bg-[#FAF8F5]">
+                  <input type="color" value="${escapeHtml(color)}" onchange="saveAccountGrowthSetting('${id}', { brand_color: this.value })" class="w-4 h-4 rounded border-0 cursor-pointer bg-transparent p-0">
+                  <span class="text-[11px] font-mono text-[#44403C]">${escapeHtml(color)}</span>
+                </label>
+              </td>
+              <td class="py-3.5 px-6 text-right">
+                <label class="relative inline-flex items-center cursor-pointer">
+                  <input type="checkbox" ${firstCmt} onchange="saveAccountGrowthSetting('${id}', { auto_first_comment: this.checked })" class="sr-only peer" title="Auto-post debate 1st comment">
+                  <div class="w-9 h-5 bg-[#E2D9CE] rounded-full peer peer-checked:bg-[#C86237] transition-colors"></div>
+                  <div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full shadow-2xs transition-transform peer-checked:translate-x-4"></div>
+                </label>
+              </td>
+            </tr>
+          `;
+        }).join("");
+      } catch (e) {
+        tbody.innerHTML = `<tr><td colspan="6" class="py-4 text-center text-rose-700 text-xs">Failed to load growth controls: ${escapeHtml(e.message)}</td></tr>`;
+      }
+    }
+
+    async function saveAccountGrowthSetting(accountId, patchObj) {
+      const fb = document.getElementById("growthSaveFeedback");
+      try {
+        const res = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/growth`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patchObj)
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (fb) {
+          fb.className = "text-[11px] font-semibold px-2.5 py-1.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 block";
+          fb.innerText = `✅ Saved growth safety setting for ${accountId} in Neon Postgres.`;
+          setTimeout(() => fb.classList.add("hidden"), 3000);
+        }
+        loadGrowthSafetyControlsUI();
+      } catch (e) {
+        if (fb) {
+          fb.className = "text-[11px] font-semibold px-2.5 py-1.5 rounded-md bg-rose-50 text-rose-800 border border-rose-200 block";
+          fb.innerText = `❌ Could not update ${accountId}: ${e.message}`;
+        }
+      }
+    }
+
+    async function triggerGrowthProcessWavesUI() {
+      const fb = document.getElementById("growthSaveFeedback");
+      try {
+        const dryRun = typeof isDryRunMode === "function" ? isDryRunMode() : true;
+        const res = await fetch(`/api/growth/process-waves?dry_run=${dryRun ? "true" : "false"}`, { method: "POST" });
+        const data = await res.json();
+        if (fb) {
+          fb.className = "text-[11px] font-semibold px-2.5 py-1.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 block";
+          fb.innerText = `✅ Due waves processed (${dryRun ? "Dry-Run" : "LIVE"}): ${JSON.stringify(data.result || {})}`;
+        }
+        loadGrowthSafetyControlsUI();
+      } catch (e) {
+        if (fb) {
+          fb.className = "text-[11px] font-semibold px-2.5 py-1.5 rounded-md bg-rose-50 text-rose-800 border border-rose-200 block";
+          fb.innerText = `❌ Wave trigger failed: ${e.message}`;
+        }
       }
     }
 
@@ -8622,6 +8954,28 @@ Via ${currentCompetitorSource.handle} • Open Science Archives`;
         if (uDisplay) uDisplay.innerText = data.bot_username || "@OctopusAgentBot";
         if (cDisplay) cDisplay.innerText = data.chat_id_set ? `Chat: ${data.chat_id}` : "Simulator Mode";
         if (tChat) tChat.innerText = data.chat_id_set ? `Linked (${data.chat_id})` : "Simulator / Web";
+
+        const badge = document.getElementById("tgBotStatusBadge");
+        if (badge) {
+          if (data.polling_active) {
+            badge.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 whitespace-nowrap";
+            badge.innerText = `Active (${data.bot_username || "@Bot"})`;
+          } else if (data.configured) {
+            badge.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 font-semibold border border-amber-200 whitespace-nowrap";
+            badge.innerText = "Configured (Idle)";
+          } else {
+            badge.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-stone-100 text-stone-600 font-semibold border border-stone-200 whitespace-nowrap";
+            badge.innerText = "Token Needed";
+          }
+        }
+        const tokInp = document.getElementById("settingTelegramToken");
+        if (tokInp && data.configured) {
+          tokInp.placeholder = "Saved in Neon Vault (paste new to update)";
+        }
+        const chatInp = document.getElementById("settingTelegramChatId");
+        if (chatInp && data.chat_id_set && !chatInp.value) {
+          chatInp.placeholder = `Linked: ${data.chat_id}`;
+        }
       } catch (e) {
         console.error("Failed to load telegram status", e);
       }
@@ -10672,6 +11026,16 @@ ${escapeHtml(item.bio_caption || '')}
         }
       }
     }
+
+    // Honor optional ?tab=<key> deep-link on initial page load (e.g. /?tab=settings)
+    (function () {
+      try {
+        const tabParam = new URLSearchParams(window.location.search).get("tab");
+        if (tabParam && document.getElementById(`view_${tabParam}`)) {
+          setTimeout(() => switchTab(tabParam), 60);
+        }
+      } catch (_) {}
+    })();
 
   </script>
 </body>
