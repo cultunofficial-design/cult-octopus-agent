@@ -825,26 +825,51 @@ class OctopusTelegramBot:
             update_progress(s1, s2, s3, s4)
             is_dry = bool(dry_run) if dry_run is not None else False
             source_desc_tech = dl.get("description", "") or dl.get("title", "")
-            omni_res = self.fanout.fanout_omni_tech_pod(
-                task_id=task_id,
-                niche_id=niche_id,
-                slide_paths=_dl_slides or ([dl["filepath"]] if dl.get("filepath") else []),
-                raw_video_path=None,
-                hook_text=(source_desc_tech.splitlines()[0][:110] if source_desc_tech else "Breaking AI & Tech Update"),
-                base_caption=source_desc_tech,
-                dry_run=is_dry,
-                enforce_ist_gate=False,
-                publish_companion_story=True,
-                export_pdf_carousel=True,
-                account_ids=[a["id"] for a in target_accs],
-            )
+            try:
+                omni_res = self.fanout.fanout_omni_tech_pod(
+                    task_id=task_id,
+                    niche_id=niche_id,
+                    slide_paths=_dl_slides or ([dl["filepath"]] if dl.get("filepath") else []),
+                    raw_video_path=None,
+                    hook_text=(source_desc_tech.splitlines()[0][:110] if source_desc_tech else "Breaking AI & Tech Update"),
+                    base_caption=source_desc_tech,
+                    dry_run=is_dry,
+                    enforce_ist_gate=False,
+                    publish_companion_story=True,
+                    export_pdf_carousel=True,
+                    account_ids=[a["id"] for a in target_accs],
+                )
+            except Exception as omni_exc:
+                logger.exception(f"TechAINichePlugin fanout failed: {omni_exc}")
+                s3 = f"❌ 3. TechAINichePlugin: Error — {str(omni_exc)[:140]}"
+                s4 = "❌ 4. Publishing to Instagram: Aborted"
+                update_progress(s1, s2, s3, s4)
+                return {
+                    "session_id": session_id,
+                    "step": "failed",
+                    "niche_id": niche_id,
+                    "error": str(omni_exc),
+                }
+
             pub_count = int(omni_res.get("published_accounts", 0))
-            s3 = f"✅ 3. TechAINichePlugin: Branded uniquely for {pub_count}/{len(target_accs)} page(s)"
-            s4 = f"✅ 4. Publishing to Instagram: Live Carousel + Story dispatched ({pub_count}/{len(target_accs)})"
+            proc_count = int(omni_res.get("processed_accounts", pub_count))
+            s3 = f"✅ 3. TechAINichePlugin: Branded uniquely for {proc_count}/{len(target_accs)} page(s)"
+            if pub_count > 0:
+                s4 = f"✅ 4. Publishing to Instagram: Live Carousel + Story dispatched ({pub_count}/{len(target_accs)})"
+            else:
+                err_notes = []
+                for r in (omni_res.get("results") or []):
+                    for k, v in (r.get("publish_results") or {}).items():
+                        if isinstance(v, dict) and not v.get("success") and v.get("error"):
+                            err_notes.append(f"{k}: {str(v['error'])[:90]}")
+                for sk in (omni_res.get("skipped_accounts") or []):
+                    err_notes.append(f"{sk.get('handle', sk.get('account_id'))}: {sk.get('reason')}")
+                detail = "; ".join(err_notes[:2]) or omni_res.get("error") or "Check Meta token / public tunnel URL"
+                s4 = f"⚠️ 4. Publishing to Instagram: 0/{len(target_accs)} published ({detail})"
             update_progress(s1, s2, s3, s4)
             return {
                 "session_id": session_id,
-                "step": "completed",
+                "step": "completed" if pub_count > 0 else "failed",
                 "niche_id": niche_id,
                 "media_kind": dl.get("media_kind", "carousel"),
                 "published_accounts": pub_count,

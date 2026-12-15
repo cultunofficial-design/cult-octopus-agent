@@ -661,6 +661,72 @@ class MetaReelsPublisher:
             time.sleep(delay)
         raise TimeoutError(f"Carousel container {container_id} timed out after {max_attempts} attempts.")
 
+    def publish_photo(
+        self,
+        image_public_url: str,
+        caption: str,
+        local_path: Optional[str] = None,
+        dry_run: bool = False,
+    ) -> Dict[str, Any]:
+        """Publishes a single branded Feed photo with strict Meta 4:5..1.91:1 yuvj420p compliance."""
+        if local_path and Path(local_path).exists():
+            self.enforce_meta_aspect_ratio_jpeg(local_path)
+        if dry_run or not self.ig_user_id or not self.access_token:
+            return {
+                "success": True,
+                "mode": "dry_run",
+                "media_id": f"sim_photo_{int(time.time())}",
+                "permalink": f"https://www.instagram.com/p/sim_{int(time.time())}/",
+            }
+        try:
+            create_url = f"{self.api_base}/{self.ig_user_id}/media"
+            res = requests.post(
+                create_url,
+                data={
+                    "image_url": image_public_url,
+                    "caption": caption,
+                    "access_token": self.access_token,
+                },
+                timeout=30,
+            )
+            data = res.json()
+            if "id" not in data:
+                err_obj = data.get("error", {}) if isinstance(data, dict) else {}
+                return {
+                    "success": False,
+                    "error": err_obj.get("message") or str(data),
+                    "code": err_obj.get("code"),
+                    "subcode": err_obj.get("error_subcode"),
+                }
+            creation_id = data["id"]
+            pub_res = requests.post(
+                f"{self.api_base}/{self.ig_user_id}/media_publish",
+                data={"creation_id": creation_id, "access_token": self.access_token},
+                timeout=30,
+            ).json()
+            if "id" not in pub_res:
+                err_obj = pub_res.get("error", {}) if isinstance(pub_res, dict) else {}
+                return {
+                    "success": False,
+                    "error": err_obj.get("message") or str(pub_res),
+                    "code": err_obj.get("code"),
+                    "subcode": err_obj.get("error_subcode"),
+                }
+            media_id = pub_res["id"]
+            permalink = None
+            try:
+                p_info = requests.get(
+                    f"{self.api_base}/{media_id}",
+                    params={"fields": "permalink", "access_token": self.access_token},
+                    timeout=10,
+                ).json()
+                permalink = p_info.get("permalink")
+            except Exception:
+                pass
+            return {"success": True, "mode": "live", "media_id": media_id, "permalink": permalink}
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}
+
     def publish_carousel(
         self,
         slides: List[Dict[str, Any]],

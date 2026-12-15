@@ -684,6 +684,37 @@ class OctopusFanoutEngine:
         broadcast_res["cta_template"] = effective_cta
         return broadcast_res
 
+    def fanout_omni_tech_pod(
+        self,
+        task_id: Optional[str] = None,
+        niche_id: str = "ai_tech",
+        slide_paths: Optional[List[str]] = None,
+        raw_video_path: Optional[str] = None,
+        hook_text: str = "",
+        base_caption: str = "",
+        dry_run: bool = True,
+        enforce_ist_gate: bool = True,
+        publish_companion_story: bool = True,
+        export_pdf_carousel: bool = True,
+        account_ids: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """Public alias invoked by Telegram bot & API routes for Tech & AI Omni pod publishing."""
+        res = self.execute_tech_pod_omni_publish(
+            niche_id=niche_id,
+            raw_video_path=raw_video_path,
+            slide_paths=slide_paths,
+            hook_text=hook_text,
+            base_caption=base_caption,
+            account_ids=account_ids,
+            dry_run=dry_run,
+            enforce_ist_gate=enforce_ist_gate,
+            export_pdf_carousel=export_pdf_carousel,
+            publish_companion_story=publish_companion_story,
+        )
+        if task_id and isinstance(res, dict) and not res.get("task_id"):
+            res["task_id"] = task_id
+        return res
+
     def execute_tech_pod_omni_publish(
         self,
         niche_id: str = "ai_tech",
@@ -906,6 +937,15 @@ class OctopusFanoutEngine:
                         batch_size=2,
                         max_slides=20,
                     )
+                elif carousel_out and carousel_out.get("slides") and len(carousel_out["slides"]) == 1:
+                    s0 = carousel_out["slides"][0]
+                    pub_futures["photo"] = ex.submit(
+                        publisher.publish_photo,
+                        image_public_url=f"{public_base.rstrip('/')}/output/{s0['filename']}",
+                        caption=anti_spam_caption,
+                        local_path=s0.get("filepath", ""),
+                        dry_run=dry_run,
+                    )
                 if story_path:
                     story_url = f"{public_base.rstrip('/')}/output/{Path(story_path).name}"
                     pub_futures["story"] = ex.submit(
@@ -915,7 +955,7 @@ class OctopusFanoutEngine:
                     )
                 pub_results = {k: f.result() for k, f in pub_futures.items()}
 
-            primary_res = pub_results.get("reel") or pub_results.get("carousel") or pub_results.get("story") or {"success": False}
+            primary_res = pub_results.get("reel") or pub_results.get("carousel") or pub_results.get("photo") or pub_results.get("story") or {"success": False}
             log_id = record_broadcast_log({
                 "reel_id": task_id,
                 "account_id": acc["id"],
@@ -960,13 +1000,18 @@ class OctopusFanoutEngine:
         except Exception as tg_exc:
             logger.debug(f"Audible Telegram summary skipped: {tg_exc}")
 
+        succeeded_count = sum(
+            1 for r in account_results
+            if any((v or {}).get("success") for v in (r.get("publish_results") or {}).values())
+        )
         return {
-            "success": True,
+            "success": succeeded_count > 0 or bool(dry_run and account_results),
             "task_id": task_id,
             "niche_id": niche_id,
             "template_id": "informative_cult",
             "accent_color": template.highlight_color,
-            "published_accounts": len(account_results),
+            "published_accounts": succeeded_count,
+            "processed_accounts": len(account_results),
             "skipped_accounts": skipped_accounts,
             "results": account_results,
         }
