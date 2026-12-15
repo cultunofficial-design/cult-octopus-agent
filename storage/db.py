@@ -225,12 +225,51 @@ def init_octopus_db():
          WHERE id = 'ai_tech'
     """, (tech_auto_cfg,))
     cursor.execute("UPDATE niches SET plugin_id = 'girls_raw' WHERE id = 'girls_dance' AND (plugin_id IS NULL OR TRIM(plugin_id) = '')")
+    # Cost-optimized automation configs for Girls & Dance (raw passthrough), Parties (logo_only), and Concerts & Music (logo_only)
+    for nid, auto_obj in [
+        ("girls_dance", {
+            "ingestion_engine": "apify_batched",
+            "render_profile": "raw_passthrough",
+            "logo_watermark": False,
+            "vision_qa_enabled": False,
+            "llm_cost_mode": "zero_cost_bio_scrape",
+            "apify_monthly_cap_usd": 5.0,
+        }),
+        ("clubbing", {
+            "ingestion_engine": "apify_batched",
+            "render_profile": "logo_only",
+            "logo_watermark": True,
+            "vision_qa_enabled": False,
+            "llm_cost_mode": "groq_free_hashtags",
+            "max_hashtags": 5,
+            "apify_monthly_cap_usd": 5.0,
+        }),
+        ("concerts", {
+            "ingestion_engine": "apify_batched",
+            "render_profile": "logo_only",
+            "logo_watermark": True,
+            "vision_qa_enabled": False,
+            "llm_cost_mode": "groq_free_hashtags",
+            "max_hashtags": 5,
+            "apify_monthly_cap_usd": 5.0,
+        }),
+    ]:
+        cursor.execute(
+            """
+            UPDATE niches
+               SET automation_config = CASE
+                   WHEN automation_config IS NULL OR TRIM(automation_config) = '' THEN ?
+                   ELSE automation_config
+               END
+             WHERE id = ?
+            """,
+            (json.dumps(auto_obj), nid),
+        )
 
     # Do NOT auto-seed monitored_sources — user adds only their own real original handles per niche.
 
-
     # Ensure cute_aarohi_007 has niche_id populated (Postgres-safe single-quoted literal)
-    cursor.execute("UPDATE accounts SET niche_id = 'girls_dance', niche = 'Girls'' Dance & Parties' WHERE id = 'cute_aarohi_007' OR handle LIKE '%cute.aarohi%'")
+    cursor.execute("UPDATE accounts SET niche_id = 'girls_dance', niche = 'Girls & Dance' WHERE id = 'cute_aarohi_007' OR handle LIKE '%cute.aarohi%'")
 
     conn.commit()
     conn.close()

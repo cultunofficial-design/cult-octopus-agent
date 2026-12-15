@@ -1771,7 +1771,7 @@ def schedule_custom_timestamp_endpoint(req: CustomTimestampSlotRequest):
         target_niche = req.niche_id
         if target_niche == "__ALL__" and req.target_account_id:
             acc = next((a for a in get_all_accounts() if a["id"] == req.target_account_id), None)
-            target_niche = (acc.get("niche_id") or acc.get("niche") or "ai_content") if acc else "ai_content"
+            target_niche = (acc.get("niche_id") or acc.get("niche") or "ai_tech") if acc else "ai_tech"
         run = get_peak_scheduler().schedule_custom_timestamp(
             niche_id=target_niche,
             run_date=req.slot_date,

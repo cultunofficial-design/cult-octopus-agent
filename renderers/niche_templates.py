@@ -343,10 +343,10 @@ TEMPLATE_MEME_NATIVE = NicheTemplate(
     render_profile="meme_native",
 )
 
-# N3. Concerts — full-bleed live video + ONLY our logo watermark (no templates/borders)
+# N3. Concerts & Music — full-bleed live video + subtle Cult logo watermark (customizable)
 TEMPLATE_CONCERT_TAG = NicheTemplate(
     id="concert_tag",
-    name="Concerts (Full-Screen Live Video + Logo Only)",
+    name="Concerts & Music (Full-Screen Live Video + Subtle Logo)",
     category="concerts",
     overlay_layout="full_bleed",
     primary_color="#FFFFFF",
@@ -357,23 +357,23 @@ TEMPLATE_CONCERT_TAG = NicheTemplate(
     hook_formula="fomo_hype",
     caption_format="hype_punchline",
     persona_system_instruction=(
-        "You curate live concert moments for {channel_handle}. "
-        "1. 'hook_text': empty string (video stays clean, only our logo watermark is rendered). "
+        "You curate live concert and music moments for {channel_handle}. "
+        "1. 'hook_text': empty string (video stays clean, only our subtle logo watermark is rendered). "
         "2. 'caption_paragraphs': 2 short blocks. Block 1: the artist, city, venue, and track name if known. Block 2: 'Were you there?' CTA. "
         "3. 'credit': original filmer handle (required). "
-        "4. 'hashtags': 8 to 12 concert/artist hashtags."
+        "4. 'hashtags': 5 targeted concert and music hashtags."
     ),
-    default_hashtags=["#concert", "#livemusic", "#tour", "#concertvibes"],
+    default_hashtags=["#concert", "#livemusic", "#musicfestival", "#tour", "#concertvibes"],
     sample_headline="",
     sample_highlight="",
     audio_ducking=False,
     render_profile="logo_only",
 )
 
-# N4. Girls' Dance & Parties — 100% Raw Full-Screen (No Template)
+# N4. Girls & Dance — 100% Raw Full-Screen Passthrough (Zero Logo, Zero Text, Zero Edits)
 TEMPLATE_GIRLS_RAW = NicheTemplate(
     id="girls_raw",
-    name="Girls' Dance & Parties (100% Raw Video, No Template)",
+    name="Girls & Dance (100% Raw Passthrough — Zero Overlay)",
     category="girls_dance",
     overlay_layout="full_bleed",
     primary_color="#FFFFFF",
@@ -384,45 +384,45 @@ TEMPLATE_GIRLS_RAW = NicheTemplate(
     hook_formula="aesthetic_vibe",
     caption_format="hype_punchline",
     persona_system_instruction=(
-        "You curate dance and girls'-night content for {channel_handle}, posted with the creator's permission. "
-        "1. 'hook_text': empty string (no on-video text for this niche). "
-        "2. 'caption_paragraphs': 1 to 2 short, respectful lines about the dance/vibe + tag-your-bestie CTA. Never comment on bodies or appearance. "
+        "You curate dance content for {channel_handle}, posted clean as-is with zero video overlays. "
+        "1. 'hook_text': empty string (zero on-video text or logo for this niche). "
+        "2. 'caption_paragraphs': 1 to 2 short, respectful lines about the dance/vibe. "
         "3. 'credit': the creator's handle (required). "
-        "4. 'hashtags': 8 to 10 dance/party hashtags."
+        "4. 'hashtags': 5 dance hashtags."
     ),
-    default_hashtags=["#dance", "#dancereels", "#girlsnightout", "#partyvibes"],
+    default_hashtags=["#dance", "#dancereels", "#viraldance", "#trendingreels"],
     sample_headline="",
     sample_highlight="",
     audio_ducking=False,
     render_profile="raw_passthrough",
-    requires_permission=True,
+    requires_permission=False,
 )
 
-# N5. Clubbing Parties — End-to-End Branded Neon Frame Template
+# N5. Parties — Clean Full-Screen Party Video + Subtle Cult Logo Watermark + Party Hashtags
 TEMPLATE_CLUBBING_BRANDED = NicheTemplate(
     id="clubbing_branded",
-    name="Club Neon Frame (Clubbing Network Brand)",
+    name="Parties (Clean Full-Screen Video + Subtle Cult Logo)",
     category="clubbing",
-    overlay_layout="full_screen_neon_hud",
+    overlay_layout="full_bleed",
     primary_color="#FFFFFF",
     highlight_color="#FF007F",
-    card_background="rgba(20, 5, 25, 0.75)",
+    card_background="rgba(0, 0, 0, 0)",
     font_family="punchy_kinetic",
     badge_icon="🪩",
     hook_formula="fomo_hype",
     caption_format="hype_punchline",
     persona_system_instruction=(
-        "You curate clubbing and nightlife moments for {channel_handle}. "
-        "1. 'hook_text': empty string (video interior stays clean). "
-        "2. 'caption_paragraphs': 2 short blocks. Block 1: venue/city/DJ vibe (facts only from metadata). Block 2: 'tag your party crew' CTA. "
+        "You curate party, clubbing, and nightlife moments for {channel_handle}. "
+        "1. 'hook_text': empty string (video stays clean with only a subtle Cult logo watermark). "
+        "2. 'caption_paragraphs': 2 short energetic lines capturing the venue/DJ/crowd vibe + weekend CTA. "
         "3. 'credit': original creator or venue handle (required). "
-        "4. 'hashtags': 8 to 12 clubbing hashtags."
+        "4. 'hashtags': 5 targeted party and nightlife hashtags."
     ),
-    default_hashtags=["#clubbing", "#nightlife", "#clublife", "#djset", "#weekendvibes"],
+    default_hashtags=["#party", "#nightlife", "#clubbing", "#partyvibes", "#weekendvibes"],
     sample_headline="",
     sample_highlight="",
     audio_ducking=False,
-    render_profile="full_template",
+    render_profile="logo_only",
 )
 
 # N6. Cult Information (20 pages) — Centered Cult Template (Top Badge + Centered Hook + Video)
@@ -474,14 +474,12 @@ DEFAULT_TEMPLATES: Dict[str, NicheTemplate] = {
     "psychology_depth": TEMPLATE_PSYCHOLOGY,
 }
 
-# The six core niches of the network and their template IDs.
+# The four active core niches of the network and their template IDs.
 CORE_NICHE_TEMPLATES: Dict[str, str] = {
-    "ai_content": "ai_showcase",
-    "memes": "meme_native",
-    "concerts": "concert_tag",
+    "ai_tech": "informative_cult",
     "girls_dance": "girls_raw",
     "clubbing": "clubbing_branded",
-    "ai_tech": "informative_cult",
+    "concerts": "concert_tag",
 }
 
 # Mapping from Niche IDs to Template IDs

@@ -11,30 +11,24 @@ from typing import Any, Dict, List, Optional
 
 from storage.db import get_connection
 
-# The six core niches of the network: (id, name, description, color, icon, hashtags, cta, template_id)
+# The four active core niches of the network: (id, name, description, color, icon, hashtags, cta, template_id)
 CORE_NICHES = [
-    ("ai_content", "AI Content & Showcase", "AI-generated videos, AI art and tool demos", "#7C5CFF", "🤖",
-     "#ai #aiart #aivideo #generativeai", "Follow @{handle} for daily AI magic", "ai_showcase"),
-    ("memes", "Memes", "Relatable memes with original captions", "#111111", "😂",
-     "#memes #funny #relatable #memesdaily", "Follow @{handle} for daily memes", "meme_native"),
-    ("concerts", "Concerts & Live Music", "Live concert moments, tours and festivals", "#FFD23F", "🎤",
-     "#concert #livemusic #tour #concertvibes", "Follow @{handle} for the best live moments", "concert_tag"),
-    ("girls_dance", "Girls' Dance & Parties", "Permissioned dance and girls'-night content", "#FF4FA3", "💃",
-     "#dance #dancereels #girlsnightout #partyvibes", "Follow @{handle} for daily vibes", "girls_raw"),
-    ("clubbing", "Clubbing Parties", "Club nights, DJs and nightlife moments", "#FF007F", "🪩",
-     "#clubbing #nightlife #clublife #djset", "Follow @{handle} for weekend club drops", "clubbing_branded"),
-    ("ai_tech", "Cult Information", "Curiosities, science, and breakthrough tech", "#C1F02A", "💡",
-     "#cultinformation #ai #tech #breakthrough #curiosity", "Follow @{handle} for daily curiosity & breakthroughs", "informative_cult"),
+    ("ai_tech", "Tech & AI", "Breakthrough AI, deep tech & Cult Information (Electric Lime #CCFF00)", "#CCFF00", "💡",
+     "#cultinformation #ai #tech #breakthrough #artificialintelligence", "Follow @{handle} for daily AI & tech breakthroughs", "informative_cult"),
+    ("girls_dance", "Girls & Dance", "100% raw passthrough dance reels — zero logo, zero text overlays", "#FF4FA3", "💃",
+     "#dance #dancereels #viraldance #trendingreels", "Follow @{handle} for daily dance vibes", "girls_raw"),
+    ("clubbing", "Parties", "Clean party & nightlife reels with subtle Cult logo watermark + hashtags", "#FF007F", "🪩",
+     "#party #nightlife #clubbing #partyvibes #weekendvibes", "Follow @{handle} for weekend party drops", "clubbing_branded"),
+    ("concerts", "Concerts & Music", "Full-screen live concerts & music moments with subtle Cult logo watermark", "#FFD23F", "🎤",
+     "#concert #livemusic #musicfestival #tour #concertvibes", "Follow @{handle} for the best live music moments", "concert_tag"),
 ]
 
 # Default cadence per niche: (daily_cap, min_gap_minutes)
 NICHE_CADENCE = {
-    "ai_content": (3, 180),
-    "memes": (5, 120),
-    "concerts": (2, 300),
-    "girls_dance": (2, 300),
-    "clubbing": (3, 180),
-    "ai_tech": (2, 300),
+    "ai_tech": (4, 180),
+    "girls_dance": (4, 180),
+    "clubbing": (4, 180),
+    "concerts": (4, 180),
 }
 DEFAULT_CADENCE = (2, 240)
 STRIKE_PAUSE_THRESHOLD = 2
@@ -112,7 +106,10 @@ def init_network_tables():
             INSERT OR IGNORE INTO niches (id, name, description, brand_color, avatar_icon, default_hashtags, cta_text, template_id)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """, n)
-        c.execute("UPDATE niches SET template_id = ? WHERE id = ?", (n[7], n[0]))
+        c.execute(
+            "UPDATE niches SET name = ?, description = ?, brand_color = ?, template_id = ? WHERE id = ?",
+            (n[1], n[2], n[3], n[7], n[0]),
+        )
     conn.commit()
     conn.close()
 

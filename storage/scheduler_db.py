@@ -457,7 +457,7 @@ def get_page_schedule(account_id: str, niche_id: Optional[str] = None) -> Dict[s
     if row:
         return _row_to_page_schedule(row)
     # Inherit from niche schedule
-    base = get_niche_schedule(niche_id or "ai_content")
+    base = get_niche_schedule(niche_id or "ai_tech")
     return {
         "account_id": account_id,
         "niche_id": niche_id or base.get("niche_id"),
