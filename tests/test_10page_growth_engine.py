@@ -35,8 +35,12 @@ from storage.scheduler_db import (
 
 
 def _setup_isolated_db(tmp_path, monkeypatch):
+    import config as cfg_mod
     import storage.db as db_mod
+    import storage.db_driver as drv_mod
     monkeypatch.setattr(db_mod, "DB_PATH", tmp_path / "growth_test.db")
+    monkeypatch.setattr(cfg_mod.settings, "DATABASE_URL", "")
+    monkeypatch.setattr(drv_mod, "_PG_POOL", None)
     monkeypatch.delenv("DATABASE_URL", raising=False)
     init_octopus_db()
 
