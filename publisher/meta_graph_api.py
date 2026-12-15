@@ -779,11 +779,26 @@ class MetaReelsPublisher:
 
             ordered_children: List[Dict[str, Any]] = []
             # Upload in staggered batches of 2 (tunnel-safe) preserving exact slide order
+            healed_base_holder: Dict[str, Optional[str]] = {"base": None}
+
+            def _wrapped_heal() -> Optional[str]:
+                if not effective_heal:
+                    return None
+                nb = effective_heal()
+                if nb:
+                    healed_base_holder["base"] = nb.rstrip("/")
+                return nb
+
             for i in range(0, len(slides), step):
                 batch = slides[i : i + step]
+                if healed_base_holder["base"]:
+                    for s in batch:
+                        u = s.get("url") or s.get("public_url") or ""
+                        if "/output/" in u:
+                            s["url"] = f"{healed_base_holder['base']}/output/{u.split('/output/', 1)[1]}"
                 with ThreadPoolExecutor(max_workers=len(batch)) as ex:
                     batch_results = list(ex.map(
-                        lambda s: self._create_carousel_child_with_retry(s, tunnel_heal_callback=effective_heal),
+                        lambda s: self._create_carousel_child_with_retry(s, tunnel_heal_callback=_wrapped_heal),
                         batch,
                     ))
                 ordered_children.extend(batch_results)
@@ -796,16 +811,28 @@ class MetaReelsPublisher:
                 with ThreadPoolExecutor(max_workers=min(4, len(video_ids))) as ex:
                     list(ex.map(self._wait_until_ready_tiered, video_ids))
 
-            # Create parent CAROUSEL container
+            # Create parent CAROUSEL container (auto-fallback to 10 children if Meta caps API at 10)
             url = f"{self.base_url}/{self.ig_user_id}/media"
+            active_children = ordered_children
             parent_payload = {
                 "media_type": "CAROUSEL",
-                "children": ",".join(c["id"] for c in ordered_children),
+                "children": ",".join(c["id"] for c in active_children),
                 "caption": caption,
                 "access_token": self.access_token,
             }
             res = requests.post(url, data=parent_payload, timeout=30)
             pdata = res.json()
+            if "id" not in pdata and len(active_children) > 10:
+                err_txt = str(pdata).lower()
+                if "10" in err_txt or "children" in err_txt or "limit" in err_txt or "too many" in err_txt:
+                    logger.warning(
+                        f"Meta Graph API rejected {len(active_children)} carousel children ({err_txt[:160]}); "
+                        "retrying parent CAROUSEL with first 10 children..."
+                    )
+                    active_children = ordered_children[:10]
+                    parent_payload["children"] = ",".join(c["id"] for c in active_children)
+                    res = requests.post(url, data=parent_payload, timeout=30)
+                    pdata = res.json()
             if "id" not in pdata:
                 classified = self.classify_meta_error(pdata)
                 if classified["category"] in ("meta_token_expired", "meta_media_fetch_or_aspect"):
@@ -820,7 +847,7 @@ class MetaReelsPublisher:
                 "batch_size": step,
                 "media_id": media_id,
                 "container_id": parent_id,
-                "slides_count": len(ordered_children),
+                "slides_count": len(active_children),
                 "permalink": permalink,
             }
         except Exception as exc:

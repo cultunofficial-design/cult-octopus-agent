@@ -8,6 +8,7 @@ Ported from OmniStudio's proven `tunnelService.js` for Meta Graph API v21.0 medi
   - Rejects localtunnel (`loca.lt`) URLs that Meta's crawler cannot bypass
 """
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -23,9 +24,12 @@ logger = logging.getLogger("TunnelService")
 _TUNNEL_LOCK = threading.Lock()
 _TUNNEL_PROC: Optional[subprocess.Popen] = None
 _ACTIVE_TUNNEL_URL: Optional[str] = None
+_ACTIVE_TUNNEL_PROVIDER: Optional[str] = None
 _CURRENT_PORT: int = 8000
 
 _TRYCLOUDFLARE_RE = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+_SERVEO_RE = re.compile(r"https://[a-zA-Z0-9.-]+\.serveo\w*\.[a-z]+")
+_META_CRAWLER_UA = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
 
 
 def _resolve_cloudflared_bin() -> Optional[str]:
@@ -50,10 +54,10 @@ def has_direct_cloudflared() -> bool:
     return _resolve_cloudflared_bin() is not None
 
 
-def is_url_reachable(url: str, timeout: float = 4.0) -> bool:
+def is_url_reachable(url: str, timeout: float = 5.0) -> bool:
     """
-    Verifies a public media base URL is live and NOT a Meta-incompatible localtunnel interstitial.
-    Any HTTP status < 500 (including 200 or 404 on /health) confirms the edge tunnel is live.
+    Verifies a public media base URL is live and NOT a Meta-incompatible interstitial.
+    Uses Meta's crawler User-Agent so any browser-only interstitial behavior is accurately tested.
     """
     if not url or not str(url).startswith("http"):
         return False
@@ -62,9 +66,32 @@ def is_url_reachable(url: str, timeout: float = 4.0) -> bool:
         return False
     base = str(url).rstrip("/")
     try:
-        res = requests.get(f"{base}/health", timeout=timeout)
-        return res.status_code < 500
+        res = requests.get(
+            f"{base}/health",
+            headers={"User-Agent": _META_CRAWLER_UA},
+            timeout=timeout,
+        )
+        if res.status_code >= 500:
+            return False
+        ctype = (res.headers.get("content-type") or "").lower()
+        # Reject HTML interstitial pages masquerading as /health JSON
+        if "text/html" in ctype and "serveo" in low:
+            return False
+        return True
     except Exception:
+        # On ISPs whose local DNS lags behind Cloudflare 1.1.1.1 for *.trycloudflare.com,
+        # verify 1.1.1.1 DoH ONLY if our local cloudflared process is alive.
+        if "trycloudflare.com" in low and _TUNNEL_PROC is not None and _TUNNEL_PROC.poll() is None:
+            try:
+                host = base.replace("https://", "").replace("http://", "").split("/")[0]
+                doh = requests.get(
+                    f"https://1.1.1.1/dns-query?name={host}&type=A",
+                    headers={"accept": "application/dns-json"},
+                    timeout=3.5,
+                ).json()
+                return bool(doh.get("Status") == 0 and doh.get("Answer"))
+            except Exception:
+                return False
         return False
 
 
@@ -106,9 +133,8 @@ def wait_for_tunnel_dns_ready(url: str, max_wait_s: float = 25.0) -> bool:
 
 def _persist_tunnel_url(url: str) -> None:
     try:
-        from storage.db import db
-        if hasattr(db, "set_config_value"):
-            db.set_config_value("public_media_url", url)
+        from storage.db import set_config_value
+        set_config_value("public_media_url", url)
     except Exception:
         pass
 
@@ -122,83 +148,158 @@ def _load_persisted_tunnel_url() -> str:
     except Exception:
         pass
     try:
-        from storage.db import db
-        if hasattr(db, "get_config_value"):
-            val = db.get_config_value("public_media_url") or ""
-            if val and val.startswith("http"):
-                return str(val).rstrip("/")
+        from storage.db import get_config_value
+        val = get_config_value("public_media_url") or ""
+        if val and val.startswith("http"):
+            return str(val).rstrip("/")
     except Exception:
         pass
     return ""
 
 
-def start_tunnel(port: int = 8000, startup_timeout_s: float = 35.0) -> Optional[str]:
-    """Starts a native Cloudflare quick tunnel and waits for DNS readiness."""
-    global _TUNNEL_PROC, _ACTIVE_TUNNEL_URL, _CURRENT_PORT
+def _start_serveo_tunnel_locked(port: int, startup_timeout_s: float = 12.0) -> Optional[str]:
+    """Starts a zero-config SSH HTTPS reverse tunnel via serveo.net (verified with Meta crawler UA)."""
+    global _TUNNEL_PROC, _ACTIVE_TUNNEL_URL, _ACTIVE_TUNNEL_PROVIDER
+    ssh_bin = shutil.which("ssh")
+    if not ssh_bin:
+        logger.warning("OpenSSH `ssh` binary not found; cannot launch serveo.net fallback tunnel.")
+        return None
+
+    logger.info(f"Starting Serveo SSH HTTPS Tunnel on port {port} ({ssh_bin})...")
+    cmd = [
+        ssh_bin,
+        "-T",
+        "-o", "StrictHostKeyChecking=no",
+        "-o", f"UserKnownHostsFile={os.devnull}",
+        "-o", "ServerAliveInterval=30",
+        "-o", "ServerAliveCountMax=3",
+        "-o", "ConnectTimeout=8",
+        "-R", f"80:127.0.0.1:{port}",
+        "serveo.net",
+    ]
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        stdin=subprocess.PIPE,
+        text=True,
+        bufsize=1,
+    )
+    _TUNNEL_PROC = proc
+    found_url: Optional[str] = None
+    deadline = time.time() + startup_timeout_s
+
+    def _reader() -> None:
+        nonlocal found_url
+        if not proc.stdout:
+            return
+        for line in proc.stdout:
+            if not found_url:
+                m = _SERVEO_RE.search(line)
+                if m:
+                    found_url = m.group(0)
+
+    threading.Thread(target=_reader, daemon=True).start()
+    while time.time() < deadline and proc.poll() is None:
+        if found_url:
+            break
+        time.sleep(0.2)
+
+    if found_url:
+        time.sleep(0.5)
+        if is_url_reachable(found_url, timeout=8.0):
+            _ACTIVE_TUNNEL_URL = found_url
+            _ACTIVE_TUNNEL_PROVIDER = "serveo"
+            _persist_tunnel_url(found_url)
+            logger.info(f"Serveo HTTPS Tunnel Active & Meta-Verified: {found_url}")
+            return found_url
+        logger.warning(f"Serveo emitted {found_url} but /health check failed.")
+
+    close_tunnel()
+    return None
+
+
+def start_tunnel(port: int = 8000, startup_timeout_s: float = 20.0) -> Optional[str]:
+    """
+    Starts a globally reachable public HTTPS tunnel for Meta Graph API media ingestion:
+      1. Tries native Cloudflare quick tunnel (`cloudflared`) and STRICTLY verifies 1.1.1.1 DNS readiness
+      2. If `trycloudflare.com` DNS fails/NXDOMAIN (or `cloudflared` is missing), fails over to `serveo.net` SSH HTTPS
+    """
+    global _TUNNEL_PROC, _ACTIVE_TUNNEL_URL, _ACTIVE_TUNNEL_PROVIDER, _CURRENT_PORT
     _CURRENT_PORT = port
 
     with _TUNNEL_LOCK:
         if _ACTIVE_TUNNEL_URL and _TUNNEL_PROC and _TUNNEL_PROC.poll() is None:
-            return _ACTIVE_TUNNEL_URL
+            if is_url_reachable(_ACTIVE_TUNNEL_URL):
+                return _ACTIVE_TUNNEL_URL
 
         cf_bin = _resolve_cloudflared_bin()
-        if not cf_bin:
-            logger.warning("Native `cloudflared` binary not found on PATH or ./bin/; relying on configured PUBLIC_BASE_URL.")
-            return _load_persisted_tunnel_url() or None
+        if cf_bin:
+            logger.info(f"Starting Cloudflare Edge Tunnel on port {port} ({cf_bin}, protocol=http2)...")
+            cmd = [cf_bin, "tunnel", "--protocol", "http2", "--url", f"http://127.0.0.1:{port}"]
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            _TUNNEL_PROC = proc
 
-        logger.info(f"Starting Cloudflare Edge Tunnel on port {port} ({cf_bin}, protocol=http2)...")
-        cmd = [cf_bin, "tunnel", "--protocol", "http2", "--url", f"http://127.0.0.1:{port}"]
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-        )
-        _TUNNEL_PROC = proc
+            found_url: Optional[str] = None
+            registered = False
+            deadline = time.time() + min(startup_timeout_s, 15.0)
 
-        found_url: Optional[str] = None
-        registered = False
-        deadline = time.time() + startup_timeout_s
+            def _reader() -> None:
+                nonlocal found_url, registered
+                if not proc.stdout:
+                    return
+                for line in proc.stdout:
+                    if not found_url:
+                        m = _TRYCLOUDFLARE_RE.search(line)
+                        if m:
+                            found_url = m.group(0)
+                    if not registered and "registered tunnel connection" in line.lower():
+                        registered = True
 
-        def _reader() -> None:
-            nonlocal found_url, registered
-            if not proc.stdout:
-                return
-            # Keep draining stdout after URL discovery so pipe never blocks cloudflared
-            for line in proc.stdout:
-                if not found_url:
-                    m = _TRYCLOUDFLARE_RE.search(line)
-                    if m:
-                        found_url = m.group(0)
-                if not registered and "registered tunnel connection" in line.lower():
-                    registered = True
+            t = threading.Thread(target=_reader, daemon=True)
+            t.start()
+            url_found_at: Optional[float] = None
+            while time.time() < deadline and proc.poll() is None:
+                if found_url and url_found_at is None:
+                    url_found_at = time.time()
+                if found_url and (registered or (time.time() - url_found_at) >= 5.0):
+                    break
+                time.sleep(0.25)
 
-        t = threading.Thread(target=_reader, daemon=True)
-        t.start()
-        url_found_at: Optional[float] = None
-        while time.time() < deadline and proc.poll() is None:
-            if found_url and url_found_at is None:
-                url_found_at = time.time()
-            if found_url and (registered or (time.time() - url_found_at) >= 6.0):
-                break
-            time.sleep(0.25)
+            if found_url:
+                dns_ok = wait_for_tunnel_dns_ready(found_url, max_wait_s=14.0)
+                if dns_ok:
+                    _ACTIVE_TUNNEL_URL = found_url
+                    _ACTIVE_TUNNEL_PROVIDER = "cloudflared"
+                    _persist_tunnel_url(found_url)
+                    logger.info(f"Cloudflare Edge Tunnel Active & DNS-Verified: {found_url}")
+                    return found_url
+                logger.warning(
+                    f"Cloudflare quick tunnel DNS failed to propagate ({found_url} returned NXDOMAIN on 1.1.1.1) "
+                    "— failing over to Serveo SSH HTTPS tunnel..."
+                )
+            else:
+                logger.warning("Cloudflare tunnel failed to emit a public URL before timeout — failing over to Serveo...")
+            close_tunnel()
+        else:
+            logger.info("Native `cloudflared` binary not found — trying Serveo SSH HTTPS tunnel...")
 
-        if found_url:
-            wait_for_tunnel_dns_ready(found_url)
-            _ACTIVE_TUNNEL_URL = found_url
-            _persist_tunnel_url(found_url)
-            logger.info(f"Cloudflare Edge Tunnel Active: {found_url}")
-            return found_url
+        serveo_url = _start_serveo_tunnel_locked(port=port)
+        if serveo_url:
+            return serveo_url
 
-        logger.warning("Cloudflare tunnel failed to emit a public URL before timeout.")
-        close_tunnel()
-        return None
+        return _load_persisted_tunnel_url() or None
 
 
 def close_tunnel() -> None:
-    """Terminates the active cloudflared child process cleanly."""
-    global _TUNNEL_PROC, _ACTIVE_TUNNEL_URL
+    """Terminates the active tunnel child process cleanly."""
+    global _TUNNEL_PROC, _ACTIVE_TUNNEL_URL, _ACTIVE_TUNNEL_PROVIDER
     if _TUNNEL_PROC is not None:
         try:
             _TUNNEL_PROC.terminate()
@@ -210,6 +311,7 @@ def close_tunnel() -> None:
                 pass
         _TUNNEL_PROC = None
     _ACTIVE_TUNNEL_URL = None
+    _ACTIVE_TUNNEL_PROVIDER = None
 
 
 def ensure_tunnel_online(port: Optional[int] = None) -> str:
