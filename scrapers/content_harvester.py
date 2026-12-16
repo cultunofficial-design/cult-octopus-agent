@@ -13,11 +13,17 @@ logger = logging.getLogger("Harvester")
 
 class ContentHarvester:
     def __init__(self, download_dir: Optional[Path] = None):
+        from requests.adapters import HTTPAdapter
         self.download_dir = download_dir or settings.STORAGE_DIR
         self.download_dir.mkdir(parents=True, exist_ok=True)
         self.headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         }
+        self._session = requests.Session()
+        self._session.headers.update(self.headers)
+        adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+        self._session.mount("https://", adapter)
+        self._session.mount("http://", adapter)
 
     def fetch_reddit_candidates(self, subreddit: str, limit: int = 10, time_filter: str = "day") -> List[Dict]:
         """
@@ -287,16 +293,22 @@ class ContentHarvester:
         import time as _t
         if not url:
             return None
+        # Zero-latency local disk cache reuse if exact slide file was already downloaded within 4 hours
+        try:
+            if dest.exists() and dest.stat().st_size > 2048 and (_t.time() - dest.stat().st_mtime) < 14400:
+                return dest
+        except Exception:
+            pass
         alt_url = re.sub(r"https://scontent-[^/]+\.cdninstagram\.com", "https://scontent.cdninstagram.com", url)
         candidates = [url] if alt_url == url else [url, alt_url, url]
         last_exc = None
         for attempt, target_url in enumerate(candidates):
             try:
-                with requests.get(target_url, headers=self.headers, stream=True, timeout=timeout) as r:
+                with self._session.get(target_url, stream=True, timeout=timeout) as r:
                     r.raise_for_status()
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     with open(dest, "wb") as f:
-                        for chunk in r.iter_content(chunk_size=65536):
+                        for chunk in r.iter_content(chunk_size=131072):
                             if chunk:
                                 f.write(chunk)
                 if dest.exists() and dest.stat().st_size > 1024:
@@ -304,7 +316,7 @@ class ContentHarvester:
             except Exception as exc:
                 last_exc = exc
                 if attempt < len(candidates) - 1:
-                    _t.sleep(0.8 * (attempt + 1))
+                    _t.sleep(0.5 * (attempt + 1))
         if last_exc:
             logger.warning(f"CDN stream download failed after {len(candidates)} attempts ({url[:60]}...): {last_exc}")
         return None
@@ -331,18 +343,20 @@ class ContentHarvester:
             post_type = item.get("post_type", "Image")
             if post_type == "Sidecar" and item.get("slides"):
                 slides_meta = item["slides"]
+                # Prefer canonical shortcode filename so repeat/multi-page runs hit 0ms local disk cache
+                sc_key = re.sub(r"[^A-Za-z0-9_-]", "", str(item.get("shortCode") or "")) or cid
 
                 def _dl_slide(idx_slide):
                     idx, s = idx_slide
                     s_type = s.get("type", "image")
                     ext = ".mp4" if s_type == "video" else ".jpg"
-                    dest = self.download_dir / f"{cid}_slide_{idx + 1:02d}{ext}"
+                    dest = self.download_dir / f"sc_{sc_key}_slide_{idx + 1:02d}{ext}"
                     saved = self._stream_cdn_file(s.get("url", ""), dest)
                     if saved:
                         return {"index": idx, "type": s_type, "filepath": str(saved), "url": s.get("url", "")}
                     return None
 
-                with ThreadPoolExecutor(max_workers=min(4, len(slides_meta))) as ex:
+                with ThreadPoolExecutor(max_workers=min(10, len(slides_meta))) as ex:
                     results = list(ex.map(_dl_slide, enumerate(slides_meta)))
                 downloaded_slides = [r for r in results if r]
                 if downloaded_slides:

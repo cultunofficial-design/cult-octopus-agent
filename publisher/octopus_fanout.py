@@ -796,24 +796,23 @@ class OctopusFanoutEngine:
             except Exception as tun_exc:
                 logger.debug(f"Tunnel check skipped: {tun_exc}")
 
-        for idx, acc in enumerate(accounts):
+        def _process_single_account(idx_acc):
+            idx, acc = idx_acc
             # FIX #1: 1-second Pre-Flight Meta Token Check BEFORE IST spacing/editing/uploading!
             publisher = MetaReelsPublisher(ig_user_id=acc.get("ig_user_id"), access_token=acc.get("access_token"))
             if not dry_run:
                 pf = publisher.preflight_token_check()
                 if not pf.get("valid"):
-                    skipped_accounts.append({
+                    return ("skipped", {
                         "account_id": acc["id"],
                         "handle": acc["handle"],
                         "reason": pf.get("diagnostic") or "meta_token_expired",
                     })
-                    continue
 
             if enforce_ist_gate:
                 gate = check_ist_pre_scan_gate(account=acc, niche_id=niche_id, live_meta_check=not dry_run)
                 if not gate.get("eligible"):
-                    skipped_accounts.append({"account_id": acc["id"], "handle": acc["handle"], "reason": gate["reason"]})
-                    continue
+                    return ("skipped", {"account_id": acc["id"], "handle": acc["handle"], "reason": gate["reason"]})
 
             middle_name = (acc.get("middle_brand_name") or acc.get("display_name") or acc["handle"].lstrip("@")).strip().upper()
             channel_profile = ChannelProfile(
@@ -908,7 +907,7 @@ class OctopusFanoutEngine:
                     story_dest = settings.OUTPUT_DIR / f"{task_id}_{acc['id']}_story.jpg"
                     story_path = str(self.card_renderer.render_companion_story(story_src, channel_profile, story_dest, template=template))
 
-            # 4. RIGHT LAYER: Concurrent Feed (Resumable Reel + Batch-2 Carousel) + Companion Story Publish
+            # 4. RIGHT LAYER: Concurrent Feed (Resumable Reel + Batch-4 Carousel) + Companion Story Publish
             pub_futures = {}
             with ThreadPoolExecutor(max_workers=3) as ex:
                 if reel_path:
@@ -935,7 +934,7 @@ class OctopusFanoutEngine:
                         slides=slide_payloads,
                         caption=anti_spam_caption,
                         dry_run=dry_run,
-                        batch_size=2,
+                        batch_size=4,
                         max_slides=20,
                         tunnel_heal_callback=_heal_tunnel,
                     )
@@ -976,7 +975,7 @@ class OctopusFanoutEngine:
                 except Exception as dup_rec_exc:
                     logger.debug(f"Dedup shortcode record skipped: {dup_rec_exc}")
 
-            account_results.append({
+            return ("processed", {
                 "account_id": acc["id"],
                 "handle": acc["handle"],
                 "middle_brand_name": middle_name,
@@ -988,6 +987,18 @@ class OctopusFanoutEngine:
                 "pdf_carousel_path": carousel_out.get("pdf_carousel_path") if carousel_out else None,
                 "publish_results": pub_results,
             })
+
+        if len(accounts) == 1:
+            outcomes = [_process_single_account((0, accounts[0]))]
+        else:
+            with ThreadPoolExecutor(max_workers=min(3, len(accounts))) as acc_pool:
+                outcomes = list(acc_pool.map(_process_single_account, enumerate(accounts)))
+
+        for status_kind, payload_obj in outcomes:
+            if status_kind == "skipped":
+                skipped_accounts.append(payload_obj)
+            else:
+                account_results.append(payload_obj)
 
         try:
             from bot.octopus_telegram_bot import OctopusTelegramBot

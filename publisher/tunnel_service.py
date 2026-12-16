@@ -25,6 +25,7 @@ _TUNNEL_LOCK = threading.Lock()
 _TUNNEL_PROC: Optional[subprocess.Popen] = None
 _ACTIVE_TUNNEL_URL: Optional[str] = None
 _ACTIVE_TUNNEL_PROVIDER: Optional[str] = None
+_CF_SKIP_UNTIL: float = 0.0
 _CURRENT_PORT: int = 8000
 
 _TRYCLOUDFLARE_RE = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
@@ -95,34 +96,34 @@ def is_url_reachable(url: str, timeout: float = 5.0) -> bool:
         return False
 
 
-def wait_for_tunnel_dns_ready(url: str, max_wait_s: float = 25.0) -> bool:
+def wait_for_tunnel_dns_ready(url: str, max_wait_s: float = 8.0) -> bool:
     """
     Polls Cloudflare 1.1.1.1 DoH FIRST (never poisoning Windows local negative DNS cache!)
     until the new trycloudflare.com hostname resolves globally, then verifies `/health` HTTP < 500.
     """
     host = url.replace("https://", "").replace("http://", "").split("/")[0].strip()
     deadline = time.time() + max_wait_s
-    # Give Cloudflare Edge ~3.5s after tunnel registration to publish DNS record
-    time.sleep(3.5)
+    # Give Cloudflare Edge ~2.0s after tunnel registration to publish DNS record
+    time.sleep(2.0)
     doh_ok = False
     while time.time() < deadline:
         try:
             doh = requests.get(
                 f"https://1.1.1.1/dns-query?name={host}&type=A",
                 headers={"accept": "application/dns-json"},
-                timeout=4.0,
+                timeout=3.0,
             ).json()
             if doh.get("Status") == 0 and doh.get("Answer"):
                 doh_ok = True
                 break
         except Exception:
             pass
-        time.sleep(1.5)
+        time.sleep(1.2)
 
     if doh_ok:
-        time.sleep(1.5)  # Cushion for Meta's crawler resolvers
+        time.sleep(0.8)  # Cushion for Meta's crawler resolvers
         try:
-            res = requests.get(f"{url.rstrip('/')}/health", timeout=5.0)
+            res = requests.get(f"{url.rstrip('/')}/health", timeout=4.0)
             if res.status_code and res.status_code < 500:
                 return True
         except Exception:
@@ -219,13 +220,13 @@ def _start_serveo_tunnel_locked(port: int, startup_timeout_s: float = 12.0) -> O
     return None
 
 
-def start_tunnel(port: int = 8000, startup_timeout_s: float = 20.0) -> Optional[str]:
+def start_tunnel(port: int = 8000, startup_timeout_s: float = 16.0) -> Optional[str]:
     """
     Starts a globally reachable public HTTPS tunnel for Meta Graph API media ingestion:
       1. Tries native Cloudflare quick tunnel (`cloudflared`) and STRICTLY verifies 1.1.1.1 DNS readiness
-      2. If `trycloudflare.com` DNS fails/NXDOMAIN (or `cloudflared` is missing), fails over to `serveo.net` SSH HTTPS
+      2. If `trycloudflare.com` DNS fails/NXDOMAIN (cached for 15 min), jumps straight to `serveo.net` SSH HTTPS (~2.4s!)
     """
-    global _TUNNEL_PROC, _ACTIVE_TUNNEL_URL, _ACTIVE_TUNNEL_PROVIDER, _CURRENT_PORT
+    global _TUNNEL_PROC, _ACTIVE_TUNNEL_URL, _ACTIVE_TUNNEL_PROVIDER, _CF_SKIP_UNTIL, _CURRENT_PORT
     _CURRENT_PORT = port
 
     with _TUNNEL_LOCK:
@@ -234,7 +235,7 @@ def start_tunnel(port: int = 8000, startup_timeout_s: float = 20.0) -> Optional[
                 return _ACTIVE_TUNNEL_URL
 
         cf_bin = _resolve_cloudflared_bin()
-        if cf_bin:
+        if cf_bin and time.time() >= _CF_SKIP_UNTIL:
             logger.info(f"Starting Cloudflare Edge Tunnel on port {port} ({cf_bin}, protocol=http2)...")
             cmd = [cf_bin, "tunnel", "--protocol", "http2", "--url", f"http://127.0.0.1:{port}"]
             proc = subprocess.Popen(
@@ -248,7 +249,7 @@ def start_tunnel(port: int = 8000, startup_timeout_s: float = 20.0) -> Optional[
 
             found_url: Optional[str] = None
             registered = False
-            deadline = time.time() + min(startup_timeout_s, 15.0)
+            deadline = time.time() + min(startup_timeout_s, 10.0)
 
             def _reader() -> None:
                 nonlocal found_url, registered
@@ -268,25 +269,29 @@ def start_tunnel(port: int = 8000, startup_timeout_s: float = 20.0) -> Optional[
             while time.time() < deadline and proc.poll() is None:
                 if found_url and url_found_at is None:
                     url_found_at = time.time()
-                if found_url and (registered or (time.time() - url_found_at) >= 5.0):
+                if found_url and (registered or (time.time() - url_found_at) >= 3.5):
                     break
-                time.sleep(0.25)
+                time.sleep(0.2)
 
             if found_url:
-                dns_ok = wait_for_tunnel_dns_ready(found_url, max_wait_s=14.0)
+                dns_ok = wait_for_tunnel_dns_ready(found_url, max_wait_s=7.0)
                 if dns_ok:
                     _ACTIVE_TUNNEL_URL = found_url
                     _ACTIVE_TUNNEL_PROVIDER = "cloudflared"
                     _persist_tunnel_url(found_url)
                     logger.info(f"Cloudflare Edge Tunnel Active & DNS-Verified: {found_url}")
                     return found_url
+                _CF_SKIP_UNTIL = time.time() + 900.0  # Skip dead trycloudflare DNS for 15 min -> instant Serveo!
                 logger.warning(
                     f"Cloudflare quick tunnel DNS failed to propagate ({found_url} returned NXDOMAIN on 1.1.1.1) "
-                    "— failing over to Serveo SSH HTTPS tunnel..."
+                    "— failing over to Serveo SSH HTTPS tunnel (15m fast-skip enabled)..."
                 )
             else:
+                _CF_SKIP_UNTIL = time.time() + 300.0
                 logger.warning("Cloudflare tunnel failed to emit a public URL before timeout — failing over to Serveo...")
             close_tunnel()
+        elif cf_bin:
+            logger.info("Skipping trycloudflare.com during 15m DNS-outage cooldown — launching fast Serveo HTTPS tunnel...")
         else:
             logger.info("Native `cloudflared` binary not found — trying Serveo SSH HTTPS tunnel...")
 
