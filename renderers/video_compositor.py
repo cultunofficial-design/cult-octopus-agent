@@ -83,7 +83,7 @@ def get_best_vcodec_args() -> List[str]:
         res = subprocess.run(test_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=4)
         if res.returncode == 0:
             logger.info("VideoCompositor: Activated NVIDIA NVENC GPU hardware acceleration (h264_nvenc)")
-            _DETECTED_VCODEC_ARGS = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "22", "-b:v", "6500k"]
+            _DETECTED_VCODEC_ARGS = ["-c:v", "h264_nvenc", "-preset", "p1", "-rc", "vbr", "-cq", "28", "-b:v", "1800k", "-maxrate", "2600k", "-bufsize", "5200k"]
             return list(_DETECTED_VCODEC_ARGS)
     except Exception as e:
         logger.debug(f"NVENC probe error: {e}")
@@ -99,14 +99,14 @@ def get_best_vcodec_args() -> List[str]:
         res = subprocess.run(test_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=4)
         if res.returncode == 0:
             logger.info("VideoCompositor: Activated Intel QuickSync GPU acceleration (h264_qsv)")
-            _DETECTED_VCODEC_ARGS = ["-c:v", "h264_qsv", "-b:v", "6500k"]
+            _DETECTED_VCODEC_ARGS = ["-c:v", "h264_qsv", "-b:v", "2500k", "-maxrate", "3200k"]
             return list(_DETECTED_VCODEC_ARGS)
     except Exception as e:
         logger.debug(f"QSV probe error: {e}")
 
     # 3. CPU Fallback
     logger.info("VideoCompositor: Hardware acceleration not found, using CPU libx264")
-    _DETECTED_VCODEC_ARGS = ["-c:v", "libx264", "-preset", "fast", "-crf", "22"]
+    _DETECTED_VCODEC_ARGS = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "25", "-maxrate", "3000k", "-bufsize", "6000k"]
     return list(_DETECTED_VCODEC_ARGS)
 
 
@@ -248,7 +248,7 @@ class VideoCompositor:
 
             profile = getattr(template, "render_profile", "full_template")
             layout = getattr(template, "overlay_layout", "top_card_cult")
-            audio_args = ["-c:a", "aac", "-b:a", "192k"]
+            audio_args = ["-c:a", "aac", "-b:a", "128k"]
             common_tail = ["-pix_fmt", "yuv420p"] + audio_args + ["-movflags", "+faststart"] + self._vcodec_args()
 
             if profile in ("light_brand", "concert_tag", "raw_watermark", "logo_only", "raw_full_bleed"):
@@ -263,14 +263,14 @@ class VideoCompositor:
                 filter_complex = (
                     crop_prefix +
                     self.full_bleed_filter(vid_w, vid_h, src_v, "base") + ";"
-                    "[base][1:v]overlay=0:0:shortest=1[outv]"
+                    "[base][1:v]overlay=0:0:format=yuv420[outv]"
                 )
                 cmd = [
-                    "ffmpeg", "-y",
+                    "ffmpeg", "-y", "-hwaccel", "auto", "-threads", "0",
                     "-i", str(input_path),
-                    "-loop", "1", "-i", str(overlay_png),
+                    "-i", str(overlay_png),
                     "-filter_complex", filter_complex,
-                    "-map", "[outv]", "-map", "0:a?", "-shortest",
+                    "-map", "[outv]", "-map", "0:a?",
                 ] + common_tail + [str(output_path)]
 
             elif profile == "meme_native":
@@ -285,19 +285,18 @@ class VideoCompositor:
                     meme_bar_y=bar_y,
                     meme_bar_h=bar_h,
                 )
+                pad_x = max(0, (CANVAS_W - vw) // 2)
                 filter_complex = (
                     crop_prefix +
-                    f"color=c=black:s={CANVAS_W}x{CANVAS_H}[bg];"
-                    f"[{src_v}]scale={vw}:{vh},setsar=1[v];"
-                    f"[bg][v]overlay=(W-w)/2:{vid_y}:shortest=1[wv];"
-                    "[wv][1:v]overlay=0:0:shortest=1[outv]"
+                    f"[{src_v}]scale={vw}:{vh},setsar=1,pad={CANVAS_W}:{CANVAS_H}:{pad_x}:{vid_y}:black[wv];"
+                    "[wv][1:v]overlay=0:0:format=yuv420[outv]"
                 )
                 cmd = [
-                    "ffmpeg", "-y",
+                    "ffmpeg", "-y", "-hwaccel", "auto", "-threads", "0",
                     "-i", str(input_path),
-                    "-loop", "1", "-i", str(overlay_png),
+                    "-i", str(overlay_png),
                     "-filter_complex", filter_complex,
-                    "-map", "[outv]", "-map", "0:a?", "-shortest",
+                    "-map", "[outv]", "-map", "0:a?",
                 ] + common_tail + [str(output_path)]
 
             elif layout == "full_screen_neon_hud":
@@ -374,13 +373,11 @@ class VideoCompositor:
                 )
 
                 if NATIVE_VERTICAL_AR[0] <= v_ar <= NATIVE_VERTICAL_AR[1]:
-                    # Vertical 9:16 video covers [vy_offset .. vy_offset + vh_target] cleanly
+                    # Vertical 9:16 video covers [vy_offset .. vy_offset + vh_target] cleanly via zero-overhead pad + native yuv420 overlay
                     filter_complex = (
                         crop_prefix +
-                        f"color=c=black:s={CANVAS_W}x{CANVAS_H}[bg];"
-                        f"[{src_v}]scale={CANVAS_W}:{vh_target}:force_original_aspect_ratio=increase,crop={CANVAS_W}:{vh_target},setsar=1[vid];"
-                        f"[bg][vid]overlay=0:{vy_offset}:shortest=1[with_vid];"
-                        "[with_vid][1:v]overlay=0:0:shortest=1[outv]"
+                        f"[{src_v}]scale={CANVAS_W}:{vh_target}:force_original_aspect_ratio=increase,crop={CANVAS_W}:{vh_target},setsar=1,pad={CANVAS_W}:{CANVAS_H}:0:{vy_offset}:black[with_vid];"
+                        "[with_vid][1:v]overlay=0:0:format=yuv420[outv]"
                     )
                 else:
                     # Non-vertical video:
@@ -388,30 +385,26 @@ class VideoCompositor:
                     if layout == "top_card_cult":
                         filter_complex = (
                             crop_prefix +
-                            f"color=c=black:s={CANVAS_W}x{CANVAS_H}[bg];"
-                            f"[{src_v}]scale={CANVAS_W}:{vid_bot_y - vid_top_y}:force_original_aspect_ratio=decrease,setsar=1[sharp_vid];"
-                            f"[bg][sharp_vid]overlay=(W-w)/2:{vid_top_y}:shortest=1[with_vid];"
-                            "[with_vid][1:v]overlay=0:0:shortest=1[outv]"
+                            f"[{src_v}]scale={CANVAS_W}:{vid_bot_y - vid_top_y}:force_original_aspect_ratio=decrease,setsar=1,pad={CANVAS_W}:{CANVAS_H}:(ow-iw)/2:{vid_top_y}:black[with_vid];"
+                            "[with_vid][1:v]overlay=0:0:format=yuv420[outv]"
                         )
                     else:
                         # Other layouts: blurred ambient fill + centered video below header
                         filter_complex = (
                             crop_prefix +
-                            f"color=c=black:s={CANVAS_W}x{CANVAS_H}[bg];"
                             f"[{src_v}]split=2[v_bg][v_fg];"
                             f"[v_bg]scale={CANVAS_W}:{vh_target}:force_original_aspect_ratio=increase,crop={CANVAS_W}:{vh_target},boxblur=24:2,eq=brightness=-0.08[blur_bg];"
                             f"[v_fg]scale={CANVAS_W}:{vh_target}:force_original_aspect_ratio=decrease,setsar=1[sharp_vid];"
-                            f"[blur_bg][sharp_vid]overlay=(W-w)/2:(H-h)/2[fitted_vid];"
-                            f"[bg][fitted_vid]overlay=0:{vy_offset}:shortest=1[with_vid];"
-                            "[with_vid][1:v]overlay=0:0:shortest=1[outv]"
+                            f"[blur_bg][sharp_vid]overlay=(W-w)/2:(H-h)/2,pad={CANVAS_W}:{CANVAS_H}:0:{vy_offset}:black[with_vid];"
+                            "[with_vid][1:v]overlay=0:0:format=yuv420[outv]"
                         )
 
                 cmd = [
-                    "ffmpeg", "-y",
+                    "ffmpeg", "-y", "-hwaccel", "auto", "-threads", "0",
                     "-i", str(input_path),
-                    "-loop", "1", "-i", str(overlay_png),
+                    "-i", str(overlay_png),
                     "-filter_complex", filter_complex,
-                    "-map", "[outv]", "-map", "0:a?", "-shortest",
+                    "-map", "[outv]", "-map", "0:a?",
                 ] + common_tail + [str(output_path)]
 
             logger.info(f"Running FFmpeg composition [{profile}/{layout}]: {output_filename}")

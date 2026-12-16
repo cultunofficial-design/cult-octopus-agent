@@ -175,8 +175,9 @@ class OctopusFanoutEngine:
 
         auto_story = auto_share_to_story or bool(account.get("auto_share_to_story")) or bool(extra_telemetry and extra_telemetry.get("auto_share_to_story"))
 
-        # When local video file is present, binary stream directly to Meta Resumable Upload API
-        # This completely avoids Meta Error 2207076 (unreachable localhost/127.0.0.1 public URLs)
+        # When local video file is present, try Meta Resumable Upload API first;
+        # if Meta's rupload endpoint rejects with 400 ProcessingFailedError or timeout,
+        # automatically fall back to Meta's video_url pull via our live HTTPS tunnel!
         if local_file and (not dry_run or "localhost" in settings.PUBLIC_BASE_URL):
             logger.info(f"Publishing via Meta Resumable Upload for {account.get('handle')}: {local_file.name}")
             result = publisher.publish_local_reel(
@@ -187,6 +188,28 @@ class OctopusFanoutEngine:
                 dry_run=dry_run,
                 on_progress=on_account_progress
             )
+            if not result.get("success") and not dry_run:
+                err_low = str(result.get("error") or "").lower()
+                if any(k in err_low for k in ("400", "processingfailed", "upload", "timeout", "connection", "binary")):
+                    try:
+                        from publisher.tunnel_service import ensure_tunnel_online
+                        live_base = ensure_tunnel_online()
+                        if live_base and live_base.startswith("https://"):
+                            fallback_url = f"{live_base.rstrip('/')}/output/{local_file.name}"
+                            logger.warning(
+                                f"Resumable upload failed for {account.get('handle')} ({str(result.get('error'))[:90]}); "
+                                f"auto-retrying via live HTTPS video_url: {fallback_url}"
+                            )
+                            result = publisher.publish_reel(
+                                video_public_url=fallback_url,
+                                caption=caption,
+                                share_to_feed=True,
+                                auto_share_to_story=auto_story,
+                                dry_run=dry_run,
+                                on_progress=on_account_progress,
+                            )
+                    except Exception as fb_exc:
+                        logger.warning(f"HTTPS video_url fallback skipped: {fb_exc}")
         else:
             public_url = f"{settings.PUBLIC_BASE_URL}/output/{rendered_filename}"
             result = publisher.publish_reel(

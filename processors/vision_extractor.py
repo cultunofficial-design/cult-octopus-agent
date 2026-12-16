@@ -17,6 +17,7 @@ logger = logging.getLogger("VisionExtractor")
 
 VISION_OUTPUT_DIR = settings.OUTPUT_DIR / "vision_frames"
 VISION_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+_INVALID_GEMINI_KEYS: set = set()
 
 
 class VisionExtractor:
@@ -102,6 +103,8 @@ class VisionExtractor:
         """
         if not api_key:
             raise ValueError("Gemini API key is required for Gemini Vision analysis.")
+        if api_key in _INVALID_GEMINI_KEYS:
+            raise RuntimeError("Cached invalid Gemini API key — skipping remote call.")
 
         if not frame_paths:
             raise ValueError("No frames provided for vision analysis.")
@@ -163,6 +166,8 @@ class VisionExtractor:
         response = requests.post(endpoint, json=payload, headers=headers, timeout=25)
 
         if response.status_code != 200:
+            if response.status_code == 400 and "API_KEY_INVALID" in (response.text or ""):
+                _INVALID_GEMINI_KEYS.add(api_key)
             error_msg = f"Gemini API error ({response.status_code}): {response.text[:300]}"
             logger.error(error_msg)
             raise RuntimeError(error_msg)
@@ -222,9 +227,11 @@ class VisionExtractor:
         vision_info = VideoVisionInspector.analyze(video_path)
         has_text = vision_info.get("has_baked_in_text", False)
 
-        # Infer context from path/filename or title
-        clean_name = Path(video_path).stem.replace("_", " ").title()
-        title_hint = fallback_title or clean_name
+        # Infer context from fallback_title (NEVER leak internal task filenames like tg_ai_tech_482d02_slide_01!)
+        raw_stem = Path(video_path).stem
+        is_internal_name = bool(re.match(r"^(tg_|omni_|reel_|sc_|prof_|live_|verify)", raw_stem.lower()))
+        clean_name = "" if is_internal_name else raw_stem.replace("_", " ").title()
+        title_hint = (fallback_title or clean_name or "AI & Technology").strip()
 
         # Detect likely niche based on filename keywords
         lower_name = (video_path + " " + title_hint).lower()

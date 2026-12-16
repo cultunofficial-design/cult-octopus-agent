@@ -9,7 +9,7 @@ from typing import Optional, Dict, Any, List
 from pathlib import Path
 import requests
 
-from config import settings
+from config import settings, ChannelProfile
 from storage.db import (
     get_all_accounts,
     get_reel,
@@ -100,14 +100,15 @@ class OctopusTelegramBot:
             logger.error(f"Telegram ping failed: {e}")
             return {"success": False, "error": str(e)}
 
-    def send_text_message(self, text: str, reply_markup: Optional[Dict] = None, target_chat_id: Optional[Any] = None) -> Optional[Dict[str, Any]]:
+    def send_text_message(self, text: str, reply_markup: Optional[Dict] = None, target_chat_id: Optional[Any] = None, disable_notification: bool = False) -> Optional[Dict[str, Any]]:
         cid = target_chat_id or self.chat_id
         if not self.bot_token or not cid:
             return None
         payload = {
             "chat_id": cid,
             "text": text,
-            "parse_mode": "Markdown"
+            "parse_mode": "Markdown",
+            "disable_notification": disable_notification,
         }
         if reply_markup:
             payload["reply_markup"] = json.dumps(reply_markup)
@@ -115,9 +116,22 @@ class OctopusTelegramBot:
             res = self.session.post(f"{self.base_url}/sendMessage", json=payload, timeout=12)
             if res.status_code == 200:
                 return res.json().get("result")
-            else:
-                logger.warning(f"Telegram sendMessage returned status {res.status_code}: {res.text}")
+            # Automatic plain-text fallback when unescaped underscores/JSON break Telegram Markdown parsing
+            if res.status_code == 400 and "parse entities" in (res.text or "").lower():
+                fallback_payload = {
+                    "chat_id": cid,
+                    "text": text.replace("*", "").replace("`", ""),
+                    "disable_notification": disable_notification,
+                }
+                if reply_markup:
+                    fallback_payload["reply_markup"] = json.dumps(reply_markup)
+                res2 = self.session.post(f"{self.base_url}/sendMessage", json=fallback_payload, timeout=12)
+                if res2.status_code == 200:
+                    return res2.json().get("result")
+                logger.warning(f"Telegram sendMessage plain fallback returned {res2.status_code}: {res2.text}")
                 return None
+            logger.warning(f"Telegram sendMessage returned status {res.status_code}: {res.text}")
+            return None
         except Exception as e:
             logger.error(f"Failed to send Telegram message: {e}")
             return None
@@ -138,9 +152,23 @@ class OctopusTelegramBot:
             res = self.session.post(f"{self.base_url}/editMessageText", json=payload, timeout=12)
             if res.status_code == 200:
                 return True
-            else:
-                logger.warning(f"Telegram editMessageText returned status {res.status_code}: {res.text}")
+            if res.status_code == 400 and "message is not modified" in (res.text or "").lower():
+                return True
+            if res.status_code == 400 and "parse entities" in (res.text or "").lower():
+                fallback_payload = {
+                    "chat_id": cid,
+                    "message_id": message_id,
+                    "text": text.replace("*", "").replace("`", ""),
+                }
+                if reply_markup:
+                    fallback_payload["reply_markup"] = json.dumps(reply_markup)
+                res2 = self.session.post(f"{self.base_url}/editMessageText", json=fallback_payload, timeout=12)
+                if res2.status_code == 200:
+                    return True
+                logger.warning(f"Telegram editMessageText plain fallback returned {res2.status_code}: {res2.text}")
                 return False
+            logger.warning(f"Telegram editMessageText returned status {res.status_code}: {res.text}")
+            return False
         except Exception as e:
             logger.warning(f"Failed to edit Telegram message {message_id}: {e}")
             return False
@@ -862,9 +890,10 @@ class OctopusTelegramBot:
                 f"({img_cnt} photos + {vid_cnt} videos)"
                 if edited_slides else f"{len(_dl_slides) or 1} slide(s)"
             )
+            elapsed_car = round(time.time() - start_exec_ts, 1)
             s3 = f"✅ 3. TechAINichePlugin: Edited {slide_summary} across {proc_count}/{len(target_accs)} page(s)"
             if pub_count > 0:
-                s4 = f"✅ 4. Publishing to Instagram: Live Carousel + Story dispatched ({pub_count}/{len(target_accs)})"
+                s4 = f"✅ 4. Publishing to Instagram: Live Carousel + Story dispatched ({pub_count}/{len(target_accs)} · {elapsed_car}s)"
             else:
                 err_notes = []
                 for r in (omni_res.get("results") or []):
@@ -876,6 +905,26 @@ class OctopusTelegramBot:
                 detail = "; ".join(err_notes[:2]) or omni_res.get("error") or "Check Meta token / public tunnel URL"
                 s4 = f"⚠️ 4. Publishing to Instagram: 0/{len(target_accs)} published ({detail})"
             update_progress(s1, s2, s3, s4)
+
+            # Immediately deliver clickable live Instagram Carousel + Story links back to Telegram chat!
+            if self.is_configured() and cid and pub_count > 0:
+                link_lines = []
+                for r in (omni_res.get("results") or []):
+                    pr = r.get("publish_results") or {}
+                    feed_p = (pr.get("carousel") or pr.get("photo") or pr.get("reel") or {}).get("permalink")
+                    story_p = (pr.get("story") or {}).get("permalink")
+                    h_disp = str(r.get("handle") or r.get("account_id") or "")
+                    if feed_p:
+                        link_lines.append(f"• {h_disp} Post: {feed_p}")
+                    if story_p:
+                        link_lines.append(f"• {h_disp} Story: {story_p}")
+                if link_lines:
+                    receipt_car = (
+                        f"🎉 Carousel Published Successfully! ({slide_summary})\n\n"
+                        + "\n".join(link_lines)
+                        + f"\n\n⚡ Execution: {elapsed_car}s turnaround"
+                    )
+                    self.send_text_message(receipt_car, target_chat_id=cid)
             return {
                 "session_id": session_id,
                 "step": "completed" if pub_count > 0 else "failed",
@@ -907,10 +956,24 @@ class OctopusTelegramBot:
             caption = multi_dance_packages[0]["full_caption"] if multi_dance_packages else source_desc
             hook = session.get("headline") or (multi_dance_packages[0]["hook_text"] if multi_dance_packages else dl.get("title", ""))
         else:
-            if not session.get("headline") or not session.get("highlight_word") or not session.get("crop_box"):
+            is_tech_niche = niche_id in ("ai_tech", "tech", "tech_ai", "information", "informative_cult")
+            clean_source_line = ""
+            if source_desc:
+                for ln in source_desc.splitlines():
+                    ln_s = re.sub(r"https?://\S+|#\S+", "", ln).strip()
+                    if len(ln_s) >= 12 and not ln_s.lower().startswith("tg_"):
+                        clean_source_line = ln_s[:110]
+                        break
+
+            # Skip slow Vision API call when we already have a clean headline or for instant Tech & AI reels
+            if not session.get("headline") and not clean_source_line:
                 try:
                     from processors.vision_extractor import VisionExtractor
-                    v_res = VisionExtractor.analyze_reel(dl["filepath"], api_key=getattr(settings, "GEMINI_API_KEY", None))
+                    v_res = VisionExtractor.analyze_reel(
+                        dl["filepath"],
+                        api_key=getattr(settings, "GEMINI_API_KEY", None),
+                        fallback_title=clean_source_line or "AI & Tech Breakthrough",
+                    )
                     if v_res.get("success"):
                         if not session.get("headline") and v_res.get("headline"):
                             session["headline"] = v_res.get("headline")
@@ -923,33 +986,50 @@ class OctopusTelegramBot:
                     logger.warning(f"Vision extractor in Telegram execution failed: {v_err}")
 
             highlight_word = session.get("highlight_word")
-            try:
+            if is_tech_niche:
+                # Zero-latency Tech & AI anti-spam copywriter (<1ms, zero dead API stalls!)
                 from processors.ai_enricher import AIEnricher
-                enricher = AIEnricher()
-                mock_profile = ChannelProfile(
-                    handle=target_accs[0]["handle"],
-                    display_name=target_accs[0]["display_name"],
-                    niche=n_title,
-                    logo_filename=f"logo_{target_accs[0]['id']}.png",
-                    subreddits=[],
-                    default_hashtags=[],
-                    cta_link=""
+                hook = session.get("headline") or clean_source_line or "Breaking AI & Tech Update"
+                hook = AIEnricher.sanitize_ocr_headline(hook) or hook
+                if not highlight_word:
+                    words = [w for w in hook.split() if len(w) >= 4]
+                    highlight_word = words[len(words) // 2].strip(".,!?:;") if words else ""
+                caption = AIEnricher.build_anti_spam_caption(
+                    body_text=source_desc or hook,
+                    account_handle=primary_handle,
+                    niche_id="ai_tech",
+                    story_key=f"{task_id}:{primary_handle}",
+                    source_username=(clean_handle if clean_handle != "curated_source" else None),
+                    include_source_credit=True,
                 )
-                enriched = enricher.generate_hook_and_caption(
-                    title=dl.get("title", ""),
-                    description=source_desc,
-                    channel=mock_profile,
-                    formula="curiosity"
-                )
-                hook = session.get("headline") or enriched.get("hook_text") or dl.get("title", "")
-                if not highlight_word and enriched.get("highlight_word"):
-                    highlight_word = enriched.get("highlight_word")
-                    session["highlight_word"] = highlight_word
-                caption = enriched.get("full_caption") or source_desc or hook
-            except Exception as e:
-                logger.warning(f"Enricher error: {e}")
-                hook = session.get("headline") or dl.get("title") or f"{n_title} breakdown"
-                caption = f"{hook}\n\n👉 Follow {primary_handle} for daily updates!\n\n#reels #viral"
+            else:
+                try:
+                    from processors.ai_enricher import AIEnricher
+                    enricher = AIEnricher()
+                    mock_profile = ChannelProfile(
+                        handle=target_accs[0]["handle"],
+                        display_name=target_accs[0]["display_name"],
+                        niche=n_title,
+                        logo_filename=f"logo_{target_accs[0]['id']}.png",
+                        subreddits=[],
+                        default_hashtags=[],
+                        cta_link=""
+                    )
+                    enriched = enricher.generate_hook_and_caption(
+                        title=clean_source_line or dl.get("title", ""),
+                        description=source_desc,
+                        channel=mock_profile,
+                        formula="curiosity"
+                    )
+                    hook = session.get("headline") or enriched.get("hook_text") or clean_source_line or f"{n_title} breakdown"
+                    if not highlight_word and enriched.get("highlight_word"):
+                        highlight_word = enriched.get("highlight_word")
+                        session["highlight_word"] = highlight_word
+                    caption = enriched.get("full_caption") or source_desc or hook
+                except Exception as e:
+                    logger.warning(f"Enricher error: {e}")
+                    hook = session.get("headline") or clean_source_line or f"{n_title} breakdown"
+                    caption = f"{hook}\n\n👉 Follow {primary_handle} for daily updates!\n\n#reels #viral"
 
         s2 = f"✅ 2. Synchronize Bio: Branded with {primary_handle} CTA"
         s3 = f"⏳ 3. Video Readiness: Processing video ({'Hardware NVENC GPU · Unique Hashes' if is_raw else 'Hardware NVENC GPU'})..."
@@ -1126,7 +1206,8 @@ class OctopusTelegramBot:
                         "status": "FAILED",
                         "error": pub_res.get("error", "Failed")
                     })
-                notify_throttled(force=True)
+                if completed_count < total_accounts_count:
+                    notify_throttled(force=True)
             return pub_res
 
         # Execute parallel fanout across accounts with ThreadPoolExecutor

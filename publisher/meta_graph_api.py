@@ -303,7 +303,7 @@ class MetaReelsPublisher:
                 "thumb_offset": 1000,
                 "access_token": self.access_token
             }
-            res = requests.post(init_url, data=init_payload, timeout=30)
+            res = self._http_post(init_url, data=init_payload, timeout=30)
             init_data = res.json()
             if "id" not in init_data or "uri" not in init_data:
                 raise RuntimeError(f"Failed to initialize resumable container: {init_data}")
@@ -322,7 +322,7 @@ class MetaReelsPublisher:
                 "Content-Type": "application/octet-stream"
             }
             with open(p, "rb") as f:
-                up_res = requests.post(upload_uri, headers=upload_headers, data=f, timeout=120)
+                up_res = self._http_post(upload_uri, headers=upload_headers, data=f, timeout=90)
 
             if up_res.status_code not in (200, 201):
                 raise RuntimeError(f"Failed to upload binary bytes: {up_res.status_code} - {up_res.text}")
@@ -511,13 +511,13 @@ class MetaReelsPublisher:
             "thumb_offset": 1000,
             "access_token": self.access_token
         }
-        res = requests.post(url, data=payload, timeout=30)
+        res = self._http_post(url, data=payload, timeout=30)
         data = res.json()
         if "id" not in data:
             raise RuntimeError(f"Failed to initialize container: {data}")
         return data["id"]
 
-    def _wait_until_ready(self, container_id: str, max_retries: int = 60, delay_seconds: int = 5, on_progress: Optional[Callable[[str], None]] = None) -> None:
+    def _wait_until_ready(self, container_id: str, max_retries: int = 75, delay_seconds: float = 1.5, on_progress: Optional[Callable[[str], None]] = None) -> None:
         url = f"{self.base_url}/{container_id}"
         params = {
             "fields": "status_code,status",
@@ -525,7 +525,7 @@ class MetaReelsPublisher:
         }
         for attempt in range(max_retries):
             try:
-                res = requests.get(url, params=params, timeout=15)
+                res = self._http_get(url, params=params, timeout=15)
                 data = res.json()
                 status = data.get("status_code", "").upper()
                 logger.info(f"Status check {attempt + 1}/{max_retries}: {status} (container {container_id})")
@@ -538,7 +538,7 @@ class MetaReelsPublisher:
             except requests.RequestException as req_err:
                 logger.warning(f"Status check network glitch on attempt {attempt + 1}: {req_err}")
 
-            sleep_time = delay_seconds if attempt < 12 else 8
+            sleep_time = delay_seconds if attempt < 15 else (2.5 if attempt < 35 else 4.0)
             time.sleep(sleep_time)
         raise TimeoutError(f"Container {container_id} timed out while processing after {max_retries} attempts.")
 
