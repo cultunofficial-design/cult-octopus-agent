@@ -1,4 +1,5 @@
 import re
+import html as _html
 import time
 import json
 import uuid
@@ -100,28 +101,32 @@ class OctopusTelegramBot:
             logger.error(f"Telegram ping failed: {e}")
             return {"success": False, "error": str(e)}
 
-    def send_text_message(self, text: str, reply_markup: Optional[Dict] = None, target_chat_id: Optional[Any] = None, disable_notification: bool = False) -> Optional[Dict[str, Any]]:
+    def send_text_message(self, text: str, reply_markup: Optional[Dict] = None, target_chat_id: Optional[Any] = None, disable_notification: bool = False, parse_mode: str = "Markdown") -> Optional[Dict[str, Any]]:
         cid = target_chat_id or self.chat_id
         if not self.bot_token or not cid:
             return None
         payload = {
             "chat_id": cid,
             "text": text,
-            "parse_mode": "Markdown",
             "disable_notification": disable_notification,
+            "disable_web_page_preview": True,
         }
+        if parse_mode:
+            payload["parse_mode"] = parse_mode
         if reply_markup:
             payload["reply_markup"] = json.dumps(reply_markup)
         try:
             res = self.session.post(f"{self.base_url}/sendMessage", json=payload, timeout=12)
             if res.status_code == 200:
                 return res.json().get("result")
-            # Automatic plain-text fallback when unescaped underscores/JSON break Telegram Markdown parsing
+            # Automatic plain-text fallback when unescaped entities break Telegram parsing
             if res.status_code == 400 and "parse entities" in (res.text or "").lower():
+                plain_txt = re.sub(r"<[^>]+>", "", text) if parse_mode == "HTML" else text.replace("*", "").replace("`", "")
                 fallback_payload = {
                     "chat_id": cid,
-                    "text": text.replace("*", "").replace("`", ""),
+                    "text": plain_txt,
                     "disable_notification": disable_notification,
+                    "disable_web_page_preview": True,
                 }
                 if reply_markup:
                     fallback_payload["reply_markup"] = json.dumps(reply_markup)
@@ -136,7 +141,7 @@ class OctopusTelegramBot:
             logger.error(f"Failed to send Telegram message: {e}")
             return None
 
-    def edit_text_message(self, message_id: int, text: str, reply_markup: Optional[Dict] = None, target_chat_id: Optional[Any] = None) -> bool:
+    def edit_text_message(self, message_id: int, text: str, reply_markup: Optional[Dict] = None, target_chat_id: Optional[Any] = None, parse_mode: str = "Markdown") -> bool:
         cid = target_chat_id or self.chat_id
         if not self.bot_token or not cid or not message_id:
             return False
@@ -144,8 +149,10 @@ class OctopusTelegramBot:
             "chat_id": cid,
             "message_id": message_id,
             "text": text,
-            "parse_mode": "Markdown"
+            "disable_web_page_preview": True,
         }
+        if parse_mode:
+            payload["parse_mode"] = parse_mode
         if reply_markup:
             payload["reply_markup"] = json.dumps(reply_markup)
         try:
@@ -155,10 +162,12 @@ class OctopusTelegramBot:
             if res.status_code == 400 and "message is not modified" in (res.text or "").lower():
                 return True
             if res.status_code == 400 and "parse entities" in (res.text or "").lower():
+                plain_txt = re.sub(r"<[^>]+>", "", text) if parse_mode == "HTML" else text.replace("*", "").replace("`", "")
                 fallback_payload = {
                     "chat_id": cid,
                     "message_id": message_id,
-                    "text": text.replace("*", "").replace("`", ""),
+                    "text": plain_txt,
+                    "disable_web_page_preview": True,
                 }
                 if reply_markup:
                     fallback_payload["reply_markup"] = json.dumps(reply_markup)
@@ -643,32 +652,44 @@ class OctopusTelegramBot:
         is_raw = niche_id in ("girls_dance", "girls", "girls_party")
         v_label = "Raw format - no template" if is_raw else f"9:16 layout ({n_title} branding)"
 
-        def render_slide_text(step1: str, step2: str, step3: str, step4: str) -> str:
-            return (
-                f"⚡ *Octopus AI Engine · Pipeline Active*\n"
-                f"🎯 *Target:* `{target_desc}` · _{n_title}_\n"
-                f"────────────────────────\n"
+        source_url = session.get("url", "")
+        task_id = f"tg_{niche_id}_{uuid.uuid4().hex[:6]}"
+        _card_tag = ""
+        if source_url and "instagram.com" in source_url.lower():
+            try:
+                from scrapers.apify_harvester import extract_shortcode_from_url as _ex_sc
+                _card_tag = _ex_sc(source_url) or ""
+            except Exception:
+                _card_tag = ""
+        _card_ref = f"#{_card_tag}" if _card_tag else f"#{task_id}"
+
+        def render_slide_text(step1: str, step2: str, step3: str, step4: str, footer_html: str = "") -> str:
+            t_esc = _html.escape(target_desc)
+            n_esc = _html.escape(n_title)
+            r_esc = _html.escape(_card_ref)
+            base_card = (
+                f"⚡ <b>Octopus AI Engine Engaged:</b> {r_esc}\n"
+                f"📱 <b>Destination:</b> {t_esc} ({n_esc})\n"
                 f"{step1}\n"
                 f"{step2}\n"
                 f"{step3}\n"
-                f"{step4}\n"
-                f"────────────────────────"
+                f"{step4}"
             )
+            if footer_html:
+                return f"{base_card}\n{footer_html}"
+            return base_card
 
-        def update_progress(step1: str, step2: str, step3: str, step4: str):
+        def update_progress(step1: str, step2: str, step3: str, step4: str, footer_html: str = ""):
             nonlocal status_msg_id
             if not cid:
                 return
-            body = render_slide_text(step1, step2, step3, step4)
+            body = render_slide_text(step1, step2, step3, step4, footer_html=footer_html)
             if status_msg_id:
-                self.edit_text_message(status_msg_id, body, target_chat_id=cid)
+                self.edit_text_message(status_msg_id, body, target_chat_id=cid, parse_mode="HTML")
             elif notify_init and self.is_configured():
-                sent = self.send_text_message(body, target_chat_id=cid)
+                sent = self.send_text_message(body, target_chat_id=cid, parse_mode="HTML")
                 if isinstance(sent, dict) and sent.get("message_id"):
                     status_msg_id = sent["message_id"]
-
-        source_url = session.get("url", "")
-        task_id = f"tg_{niche_id}_{uuid.uuid4().hex[:6]}"
 
         # =========================================================================
         # PRE-FLIGHT GATE (FIX #1 + FIX #3): Run BEFORE downloading or editing!
@@ -735,12 +756,12 @@ class OctopusTelegramBot:
                 }
 
         # =========================================================================
-        # STEP 1: Download 1080p source stream (Preserve 100% audio)
+        # STEP 1: Download highest-quality 1080p HD source stream (100% audio)
         # =========================================================================
-        s1 = "⏳ 1. Downloader: Fetching 1080p source stream..."
-        s2 = "⚪ 2. Synchronize Bio: Pending"
-        s3 = f"⚪ 3. Video Readiness: Pending"
-        s4 = f"⚪ 4. Publishing to Instagram: Pending"
+        s1 = "⏳ <b>1. Downloader:</b> Downloading highest-quality 1080p HD source..."
+        s2 = "⚪ <b>2. Synchronize Bio:</b> Pending"
+        s3 = "⚪ <b>3. Editing:</b> Pending"
+        s4 = "⚪ <b>4. Publishing to Instagram:</b> Pending"
         update_progress(s1, s2, s3, s4)
 
         dl = None
@@ -831,13 +852,11 @@ class OctopusTelegramBot:
                     "error": download_err_detail or "Download failed"
                 }
 
-        s1 = f"✅ 1. Downloader: 1080p source stream ready ({platform_label} · 100% audio intact)"
-        s2 = "⏳ 2. Synchronize Bio: Generating caption & account CTA..."
+        s1 = f"✅ <b>1. Downloader:</b> 1080p HD source ready ({_html.escape(platform_label)} · 100% audio intact)"
+        s2 = "⏳ <b>2. Synchronize Bio:</b> Generating caption &amp; account CTA..."
         update_progress(s1, s2, s3, s4)
 
-        # HUMAN-IN-THE-LOOP TECH & AI FAST PATH (Carousels + Reels via TechAINichePlugin):
-        # When a crew member shares a multi-slide Carousel or Tech/AI Reel and taps AI & Tech,
-        # route directly through `fanout_omni_tech_pod` -> `TechAINichePlugin` -> Meta API + SQLite Dashboard!
+        # HUMAN-IN-THE-LOOP TECH & AI FAST PATH (Carousels + Photos via TechAINichePlugin):
         from processors.niche_plugin_base import get_niche_plugin
         _tech_plugin = get_niche_plugin(niche_id)
         _raw_dl_slides = dl.get("slide_paths") or dl.get("slides") or []
@@ -847,9 +866,9 @@ class OctopusTelegramBot:
             if _sp and Path(_sp).exists():
                 _dl_slides.append(_sp)
         if _tech_plugin is not None and (dl.get("media_kind") in ("carousel", "photo") or len(_dl_slides) >= 2):
-            s2 = "✅ 2. Synchronize Bio: Anti-Spam Tech Copywriter armed"
-            s3 = f"⏳ 3. TechAINichePlugin: Branding {len(_dl_slides) or 1} slides across {len(target_accs)} page(s)..."
-            s4 = "⚪ 4. Publishing to Instagram: Queued (Batch-2 Carousel + Concurrent Story)"
+            s2 = "✅ <b>2. Synchronize Bio:</b> Viral Caption &amp; CTA Ready"
+            s3 = f"⏳ <b>3. Editing:</b> Branding {len(_dl_slides) or 1} HD slide(s) across {len(target_accs)} page(s)..."
+            s4 = "⚪ <b>4. Publishing to Instagram:</b> Queued (Feed Post + Companion Story)"
             update_progress(s1, s2, s3, s4)
             is_dry = bool(dry_run) if dry_run is not None else False
             source_desc_tech = dl.get("description", "") or dl.get("title", "")
@@ -866,11 +885,13 @@ class OctopusTelegramBot:
                     publish_companion_story=True,
                     export_pdf_carousel=True,
                     account_ids=[a["id"] for a in target_accs],
+                    inter_page_stagger_s=20,
+                    notify_telegram=False,
                 )
             except Exception as omni_exc:
                 logger.exception(f"TechAINichePlugin fanout failed: {omni_exc}")
-                s3 = f"❌ 3. TechAINichePlugin: Error — {str(omni_exc)[:140]}"
-                s4 = "❌ 4. Publishing to Instagram: Aborted"
+                s3 = f"❌ <b>3. Editing:</b> Error — {_html.escape(str(omni_exc)[:140])}"
+                s4 = "❌ <b>4. Publishing to Instagram:</b> Aborted"
                 update_progress(s1, s2, s3, s4)
                 return {
                     "session_id": session_id,
@@ -891,9 +912,27 @@ class OctopusTelegramBot:
                 if edited_slides else f"{len(_dl_slides) or 1} slide(s)"
             )
             elapsed_car = round(time.time() - start_exec_ts, 1)
-            s3 = f"✅ 3. TechAINichePlugin: Edited {slide_summary} across {proc_count}/{len(target_accs)} page(s)"
+            s3 = f"✅ <b>3. Editing:</b> {slide_summary} branded across {proc_count}/{len(target_accs)} page(s)"
+            footer_html = ""
             if pub_count > 0:
-                s4 = f"✅ 4. Publishing to Instagram: Live Carousel + Story dispatched ({pub_count}/{len(target_accs)} · {elapsed_car}s)"
+                s4 = f"✅ <b>4. Publishing to Instagram:</b> Feed Carousel + Companion Story Live ({pub_count}/{len(target_accs)})"
+                footer_parts = ["🎉 <b>Published Live to Instagram!</b>"]
+                for r in (omni_res.get("results") or []):
+                    pr = r.get("publish_results") or {}
+                    feed_p = (pr.get("carousel") or pr.get("photo") or pr.get("reel") or {}).get("permalink")
+                    story_p = (pr.get("story") or {}).get("permalink")
+                    h_disp = _html.escape(str(r.get("handle") or r.get("account_id") or ""))
+                    prefix = f" ({h_disp})" if len(target_accs) > 1 else ""
+                    if feed_p:
+                        footer_parts.append(f"🌐 <b>Live Post{prefix}:</b> {_html.escape(feed_p)}")
+                    if story_p:
+                        footer_parts.append(f"📖 <b>Live Story{prefix}:</b> {_html.escape(story_p)}")
+                posted_cap = str(first_res.get("caption") or "").strip()
+                if posted_cap:
+                    cap_preview = posted_cap[:850] + ("…" if len(posted_cap) > 850 else "")
+                    footer_parts.append(f"📝 <b>Instagram Post Caption:</b>\n<blockquote>{_html.escape(cap_preview)}</blockquote>")
+                footer_parts.append(f"⚡ <b>Turnaround:</b> {elapsed_car}s · {pub_count}/{len(target_accs)} page(s)")
+                footer_html = "\n".join(footer_parts)
             else:
                 err_notes = []
                 for r in (omni_res.get("results") or []):
@@ -903,28 +942,8 @@ class OctopusTelegramBot:
                 for sk in (omni_res.get("skipped_accounts") or []):
                     err_notes.append(f"{sk.get('handle', sk.get('account_id'))}: {sk.get('reason')}")
                 detail = "; ".join(err_notes[:2]) or omni_res.get("error") or "Check Meta token / public tunnel URL"
-                s4 = f"⚠️ 4. Publishing to Instagram: 0/{len(target_accs)} published ({detail})"
-            update_progress(s1, s2, s3, s4)
-
-            # Immediately deliver clickable live Instagram Carousel + Story links back to Telegram chat!
-            if self.is_configured() and cid and pub_count > 0:
-                link_lines = []
-                for r in (omni_res.get("results") or []):
-                    pr = r.get("publish_results") or {}
-                    feed_p = (pr.get("carousel") or pr.get("photo") or pr.get("reel") or {}).get("permalink")
-                    story_p = (pr.get("story") or {}).get("permalink")
-                    h_disp = str(r.get("handle") or r.get("account_id") or "")
-                    if feed_p:
-                        link_lines.append(f"• {h_disp} Post: {feed_p}")
-                    if story_p:
-                        link_lines.append(f"• {h_disp} Story: {story_p}")
-                if link_lines:
-                    receipt_car = (
-                        f"🎉 Carousel Published Successfully! ({slide_summary})\n\n"
-                        + "\n".join(link_lines)
-                        + f"\n\n⚡ Execution: {elapsed_car}s turnaround"
-                    )
-                    self.send_text_message(receipt_car, target_chat_id=cid)
+                s4 = f"⚠️ <b>4. Publishing to Instagram:</b> 0/{len(target_accs)} published ({_html.escape(detail)})"
+            update_progress(s1, s2, s3, s4, footer_html=footer_html)
             return {
                 "session_id": session_id,
                 "step": "completed" if pub_count > 0 else "failed",
@@ -1031,8 +1050,8 @@ class OctopusTelegramBot:
                     hook = session.get("headline") or clean_source_line or f"{n_title} breakdown"
                     caption = f"{hook}\n\n👉 Follow {primary_handle} for daily updates!\n\n#reels #viral"
 
-        s2 = f"✅ 2. Synchronize Bio: Branded with {primary_handle} CTA"
-        s3 = f"⏳ 3. Video Readiness: Processing video ({'Hardware NVENC GPU · Unique Hashes' if is_raw else 'Hardware NVENC GPU'})..."
+        s2 = f"✅ <b>2. Synchronize Bio:</b> Viral Caption &amp; {_html.escape(primary_handle)} CTA Ready"
+        s3 = f"⏳ <b>3. Editing:</b> Rendering 1080p HD Reel ({'Raw HD · Unique Hashes' if is_raw else 'NVENC GPU HD'})..."
         update_progress(s1, s2, s3, s4)
 
         # =========================================================================
@@ -1084,9 +1103,9 @@ class OctopusTelegramBot:
             for acc_id, r_path in pool.map(_render_acc_worker, enumerate(target_accs)):
                 rendered_paths[acc_id] = r_path
 
-        v_ready_label = "1080x1920 60fps ready (Hardware NVENC GPU · Unique Hashes)" if is_raw else "1080x1920 60fps ready (Hardware NVENC GPU)"
-        s3 = f"✅ 3. Video Readiness: {v_ready_label}"
-        s4 = f"⏳ 4. Publishing to Instagram ({target_desc}):\n   {self.render_green_bar(1)}"
+        v_ready_label = "1080×1920 HD Ready (Raw · Unique Hashes)" if is_raw else "1080×1920 HD Transcoded (NVENC GPU)"
+        s3 = f"✅ <b>3. Editing:</b> {v_ready_label}"
+        s4 = f"⏳ <b>4. Publishing to Instagram:</b> Feed Reel + Story ({_html.escape(target_desc)})\n   {self.render_green_bar(1)}"
         update_progress(s1, s2, s3, s4)
 
         # =========================================================================
@@ -1133,13 +1152,16 @@ class OctopusTelegramBot:
                 last_edit_time = now
                 pct = custom_pct if custom_pct is not None else int((completed_count / max(1, total_accounts_count)) * 100)
                 bar = self.render_green_bar(max(1, pct))
-                s4_live = f"⏳ 4. Publishing to Instagram ({target_desc}):\n   {bar}"
+                s4_live = f"⏳ <b>4. Publishing to Instagram:</b> Feed Reel + Story ({_html.escape(target_desc)})\n   {bar}"
                 update_progress(s1, s2, s3, s4_live)
 
         def _publish_worker(acc_idx: int, acc: Dict[str, Any]):
             nonlocal success_count, completed_count
-            if total_accounts_count > 1 and acc_idx > 0:
-                time.sleep(min(0.8 * acc_idx, 5.0))
+            # Anti-spam inter-page publish spacing (18-26s jittered gap per page when posting to 2+ pages live)
+            if total_accounts_count > 1 and acc_idx > 0 and not should_dry_run:
+                stagger_s = (acc_idx * 20) + ((acc_idx * 7) % 9)
+                logger.info(f"[{acc.get('handle')}] Anti-spam Reel publish spacing: waiting {stagger_s}s (page {acc_idx + 1}/{total_accounts_count})...")
+                time.sleep(stagger_s)
 
             r_path = rendered_paths.get(acc["id"], dl["filepath"])
             r_filename = Path(r_path).name
@@ -1172,17 +1194,18 @@ class OctopusTelegramBot:
                 notify_throttled(force=True, custom_pct=pct)
 
             if should_dry_run:
-                # Smooth green progress bar animation for simulated / dry run
                 for p in [1, 28, 55, 82]:
                     notify_throttled(force=True, custom_pct=p)
                     time.sleep(0.18)
 
+            should_story = niche_id in ("ai_tech", "tech", "tech_ai", "information", "informative_cult") or bool(acc.get("auto_share_to_story"))
             pub_res = self.fanout.publish_single_account(
                 log_id=log_id,
                 account=acc,
                 rendered_filename=r_filename,
                 caption=acc_caption,
                 dry_run=should_dry_run,
+                auto_share_to_story=should_story,
                 on_account_progress=_on_single_acc_progress
             )
 
@@ -1192,10 +1215,14 @@ class OctopusTelegramBot:
                 if pub_res.get("success"):
                     success_count += 1
                     post_url = pub_res.get("post_url", f"https://instagram.com/reel/{uuid.uuid4().hex[:11]}")
+                    st_res = pub_res.get("story_result") if isinstance(pub_res.get("story_result"), dict) else {}
+                    story_url = st_res.get("permalink") if st_res.get("success") else None
                     published_items.append({
                         "handle": acc.get("handle", acc["id"]),
                         "display_name": acc.get("display_name", acc["id"]),
                         "url": post_url,
+                        "story_url": story_url,
+                        "caption": acc_caption,
                         "status": "PUBLISHED"
                     })
                 else:
@@ -1203,6 +1230,7 @@ class OctopusTelegramBot:
                         "handle": acc.get("handle", acc["id"]),
                         "display_name": acc.get("display_name", acc["id"]),
                         "url": None,
+                        "story_url": None,
                         "status": "FAILED",
                         "error": pub_res.get("error", "Failed")
                     })
@@ -1210,7 +1238,7 @@ class OctopusTelegramBot:
                     notify_throttled(force=True)
             return pub_res
 
-        # Execute parallel fanout across accounts with ThreadPoolExecutor
+        # Execute staggered multi-account fanout across accounts
         worker_threads = min(10, total_accounts_count or 1)
         with ThreadPoolExecutor(max_workers=worker_threads) as executor:
             futs = [executor.submit(_publish_worker, idx, acc) for idx, acc in enumerate(target_accs)]
@@ -1222,11 +1250,25 @@ class OctopusTelegramBot:
 
         elapsed_sec = round(time.time() - start_exec_ts, 1)
         if success_count > 0:
-            s4 = f"✅ 4. Publishing to Instagram ({target_desc}):\n   {self.render_green_bar(100)}"
-            update_progress(s1, s2, s3, s4)
+            s4 = f"✅ <b>4. Publishing to Instagram:</b> Feed Reel + Story Live ({success_count}/{total_accounts_count})"
+            footer_parts = ["🎉 <b>Published Live to Instagram!</b>"]
+            for item in published_items:
+                if not item.get("url"):
+                    continue
+                h_d = _html.escape(f"@{str(item.get('handle', '')).lstrip('@')}")
+                prefix = f" ({h_d})" if total_accounts_count > 1 else ""
+                footer_parts.append(f"🌐 <b>Live Reel{prefix}:</b> {_html.escape(item['url'])}")
+                if item.get("story_url"):
+                    footer_parts.append(f"📖 <b>Live Story{prefix}:</b> {_html.escape(item['story_url'])}")
+            shown_cap = str((published_items[0].get("caption") if published_items else None) or caption or "").strip()
+            if shown_cap:
+                cap_prev = shown_cap[:850] + ("…" if len(shown_cap) > 850 else "")
+                footer_parts.append(f"📝 <b>Instagram Post Caption:</b>\n<blockquote>{_html.escape(cap_prev)}</blockquote>")
+            footer_parts.append(f"⚡ <b>Turnaround:</b> {elapsed_sec}s · NVENC HD · 100% Audio Intact")
+            update_progress(s1, s2, s3, s4, footer_html="\n".join(footer_parts))
         else:
             err = publish_results[0].get("error", "Unknown error") if publish_results else "Publishing failed"
-            s4 = f"❌ 4. Publishing failed ({target_desc}): {err}"
+            s4 = f"❌ <b>4. Publishing to Instagram:</b> Failed — {_html.escape(str(err)[:160])}"
             update_progress(s1, s2, s3, s4)
 
         # Build clean dispatch log entry
@@ -1295,7 +1337,7 @@ class OctopusTelegramBot:
                 f"⚡ *Execution:* {elapsed_sec}s turnaround"
             )
 
-        if self.is_configured() and cid:
+        if self.is_configured() and cid and not status_msg_id:
             self.send_text_message(receipt, target_chat_id=cid)
 
         # Record summary to dispatch logs without sending redundant telegram message

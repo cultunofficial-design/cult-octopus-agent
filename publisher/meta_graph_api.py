@@ -122,7 +122,7 @@ class MetaReelsPublisher:
         Image.fromarray(clamped_rgb).save(
             dst,
             format="JPEG",
-            quality=87,
+            quality=95,
             progressive=False,
             subsampling=2,  # Strict baseline 4:2:0 (yuvj420p) for Meta Graph API
             optimize=False,

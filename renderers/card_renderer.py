@@ -1248,7 +1248,7 @@ class CardRenderer:
         # Clean matte finish — removed bottom "NEW POST LIVE ON ..." pill per finalized Reel template
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        canvas.convert("RGB").save(output_path, format="JPEG", quality=93, optimize=True)
+        canvas.convert("RGB").save(output_path, format="JPEG", quality=95, progressive=False, subsampling=2, optimize=False)
         return output_path
 
 

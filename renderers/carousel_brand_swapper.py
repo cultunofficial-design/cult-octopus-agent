@@ -1971,8 +1971,8 @@ class CarouselBrandSwapper:
 
             out_name = f"{task_id}_{identity['account_id']}_slide_{out_pos + 1:02d}.jpg"
             out_path = self.output_dir / out_name
-            # Strict baseline yuvj420p JPEG (progressive=False, subsampling=2 -> 4:2:0); quality=87 optimize=False is 3x faster & ~45% smaller for Meta uploads
-            final_pil.save(out_path, format="JPEG", quality=87, progressive=False, subsampling=2, optimize=False)
+            # Highest Meta-compliant HD baseline yuvj420p JPEG (quality=95, progressive=False, subsampling=2)
+            final_pil.save(out_path, format="JPEG", quality=95, progressive=False, subsampling=2, optimize=False)
             return {
                 "slide_number": out_pos + 1,
                 "source_index": orig_idx,

@@ -83,7 +83,7 @@ def get_best_vcodec_args() -> List[str]:
         res = subprocess.run(test_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=4)
         if res.returncode == 0:
             logger.info("VideoCompositor: Activated NVIDIA NVENC GPU hardware acceleration (h264_nvenc)")
-            _DETECTED_VCODEC_ARGS = ["-c:v", "h264_nvenc", "-preset", "p1", "-rc", "vbr", "-cq", "28", "-b:v", "1800k", "-maxrate", "2600k", "-bufsize", "5200k"]
+            _DETECTED_VCODEC_ARGS = ["-c:v", "h264_nvenc", "-preset", "p2", "-rc", "vbr", "-cq", "21", "-b:v", "3800k", "-maxrate", "5500k", "-bufsize", "11000k"]
             return list(_DETECTED_VCODEC_ARGS)
     except Exception as e:
         logger.debug(f"NVENC probe error: {e}")
@@ -99,14 +99,14 @@ def get_best_vcodec_args() -> List[str]:
         res = subprocess.run(test_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=4)
         if res.returncode == 0:
             logger.info("VideoCompositor: Activated Intel QuickSync GPU acceleration (h264_qsv)")
-            _DETECTED_VCODEC_ARGS = ["-c:v", "h264_qsv", "-b:v", "2500k", "-maxrate", "3200k"]
+            _DETECTED_VCODEC_ARGS = ["-c:v", "h264_qsv", "-b:v", "4200k", "-maxrate", "5500k"]
             return list(_DETECTED_VCODEC_ARGS)
     except Exception as e:
         logger.debug(f"QSV probe error: {e}")
 
     # 3. CPU Fallback
     logger.info("VideoCompositor: Hardware acceleration not found, using CPU libx264")
-    _DETECTED_VCODEC_ARGS = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "25", "-maxrate", "3000k", "-bufsize", "6000k"]
+    _DETECTED_VCODEC_ARGS = ["-c:v", "libx264", "-preset", "fast", "-crf", "19", "-maxrate", "5000k", "-bufsize", "10000k"]
     return list(_DETECTED_VCODEC_ARGS)
 
 
@@ -248,7 +248,7 @@ class VideoCompositor:
 
             profile = getattr(template, "render_profile", "full_template")
             layout = getattr(template, "overlay_layout", "top_card_cult")
-            audio_args = ["-c:a", "aac", "-b:a", "128k"]
+            audio_args = ["-c:a", "aac", "-b:a", "192k"]
             common_tail = ["-pix_fmt", "yuv420p"] + audio_args + ["-movflags", "+faststart"] + self._vcodec_args()
 
             if profile in ("light_brand", "concert_tag", "raw_watermark", "logo_only", "raw_full_bleed"):

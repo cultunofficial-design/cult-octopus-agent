@@ -720,6 +720,8 @@ class OctopusFanoutEngine:
         publish_companion_story: bool = True,
         export_pdf_carousel: bool = True,
         account_ids: Optional[List[str]] = None,
+        inter_page_stagger_s: int = 20,
+        notify_telegram: bool = True,
     ) -> Dict[str, Any]:
         """Public alias invoked by Telegram bot & API routes for Tech & AI Omni pod publishing."""
         res = self.execute_tech_pod_omni_publish(
@@ -733,6 +735,8 @@ class OctopusFanoutEngine:
             enforce_ist_gate=enforce_ist_gate,
             export_pdf_carousel=export_pdf_carousel,
             publish_companion_story=publish_companion_story,
+            inter_page_stagger_s=inter_page_stagger_s,
+            notify_telegram=notify_telegram,
         )
         if task_id and isinstance(res, dict) and not res.get("task_id"):
             res["task_id"] = task_id
@@ -750,6 +754,8 @@ class OctopusFanoutEngine:
         enforce_ist_gate: bool = True,
         export_pdf_carousel: bool = True,
         publish_companion_story: bool = True,
+        inter_page_stagger_s: int = 20,
+        notify_telegram: bool = True,
     ) -> Dict[str, Any]:
         """
         Omni Flagship Blueprint End-to-End Tech Niche Pod Output Pipeline:
@@ -930,7 +936,13 @@ class OctopusFanoutEngine:
                     story_dest = settings.OUTPUT_DIR / f"{task_id}_{acc['id']}_story.jpg"
                     story_path = str(self.card_renderer.render_companion_story(story_src, channel_profile, story_dest, template=template))
 
-            # 4. RIGHT LAYER: Concurrent Feed (Resumable Reel + Batch-4 Carousel) + Companion Story Publish
+            # 4. RIGHT LAYER: Staggered Inter-Page Anti-Spam Gap (when publishing to 2+ pages live) + Concurrent Feed & Story Publish
+            if not dry_run and len(accounts) > 1 and idx > 0 and inter_page_stagger_s > 0:
+                import time as _t_stag
+                stagger_delay = (idx * int(inter_page_stagger_s)) + ((idx * 7) % 9)
+                logger.info(f"[{acc['handle']}] Anti-spam inter-page publish spacing: waiting {stagger_delay}s (page {idx + 1}/{len(accounts)})...")
+                _t_stag.sleep(stagger_delay)
+
             pub_futures = {}
             with ThreadPoolExecutor(max_workers=3) as ex:
                 if reel_path:
@@ -1023,18 +1035,19 @@ class OctopusFanoutEngine:
             else:
                 account_results.append(payload_obj)
 
-        try:
-            from bot.octopus_telegram_bot import OctopusTelegramBot
-            tg = OctopusTelegramBot()
-            if tg.is_configured() and account_results:
-                lines = [f"🐙 *OMNI TECH POD DISPATCH COMPLETE* (`{niche_id}` · {'DRY-RUN' if dry_run else 'LIVE'})"]
-                for r in account_results:
-                    feed_url = (r["publish_results"].get("reel") or r["publish_results"].get("carousel") or {}).get("permalink", "ready")
-                    story_url = (r["publish_results"].get("story") or {}).get("permalink", "ready")
-                    lines.append(f"• *{r['middle_brand_name']}* ({r['handle']}) — Feed: {feed_url} | Story: {story_url}")
-                tg.send_text_message("\n".join(lines), disable_notification=False)
-        except Exception as tg_exc:
-            logger.debug(f"Audible Telegram summary skipped: {tg_exc}")
+        if notify_telegram:
+            try:
+                from bot.octopus_telegram_bot import OctopusTelegramBot
+                tg = OctopusTelegramBot()
+                if tg.is_configured() and account_results:
+                    lines = [f"🐙 *OMNI TECH POD DISPATCH COMPLETE* (`{niche_id}` · {'DRY-RUN' if dry_run else 'LIVE'})"]
+                    for r in account_results:
+                        feed_url = (r["publish_results"].get("reel") or r["publish_results"].get("carousel") or {}).get("permalink", "ready")
+                        story_url = (r["publish_results"].get("story") or {}).get("permalink", "ready")
+                        lines.append(f"• *{r['middle_brand_name']}* ({r['handle']}) — Feed: {feed_url} | Story: {story_url}")
+                    tg.send_text_message("\n".join(lines), disable_notification=False)
+            except Exception as tg_exc:
+                logger.debug(f"Audible Telegram summary skipped: {tg_exc}")
 
         succeeded_count = sum(
             1 for r in account_results
