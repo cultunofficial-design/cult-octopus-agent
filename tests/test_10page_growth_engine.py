@@ -272,3 +272,71 @@ def test_upgrade5_per_page_accent_color_and_source_credit(tmp_path):
     tr = out_rgb[:120, 720:]
     cyan_px = ((tr[:, :, 2] > 180) & (tr[:, :, 1] > 180) & (tr[:, :, 0] < 80)).sum()
     assert int(cyan_px) > 40
+
+
+def test_24_7_autonomous_carousel_dict_slides_and_live_publish(tmp_path, monkeypatch):
+    """Verifies 24/7 scheduler prepares dict slides from ContentHarvester and publishes Carousels + Stories accurately."""
+    import config as cfg_mod
+    from scrapers.content_harvester import ContentHarvester
+
+    _setup_isolated_db(tmp_path, monkeypatch)
+    monkeypatch.setattr(cfg_mod.settings, "OUTPUT_DIR", tmp_path / "out")
+    monkeypatch.setattr(cfg_mod.settings, "PUBLIC_BASE_URL", "https://cult-octopus-agent.onrender.com")
+
+    add_or_update_account({
+        "id": "cultunofficial2026",
+        "handle": "@cultunofficial2026",
+        "display_name": "CULTUNOFFICIAL2026",
+        "niche": "AI & Tech",
+        "niche_id": "ai_tech",
+        "ig_user_id": "17841440377635696",
+        "access_token": "EAAG_LIVE_TEST_TOKEN_VALID_999999",
+        "brand_color": "#CCFF00",
+        "warmup_mode": "established",
+        "account_health_status": "green",
+        "daily_quota": 8,
+    })
+
+    s1 = tmp_path / "raw_1.jpg"
+    s2 = tmp_path / "raw_2.jpg"
+    Image.fromarray(np.zeros((1350, 1080, 3), dtype=np.uint8)).save(s1, format="JPEG")
+    Image.fromarray(np.zeros((1350, 1080, 3), dtype=np.uint8)).save(s2, format="JPEG")
+
+    sched = PeakTimeScheduler(dry_run=False)
+    mock_dl = {
+        "media_kind": "carousel",
+        "filepath": str(s1),
+        "slides": [
+            {"index": 0, "type": "image", "filepath": str(s1), "url": "https://cdn.example.com/1.jpg"},
+            {"index": 1, "type": "image", "filepath": str(s2), "url": "https://cdn.example.com/2.jpg"},
+        ],
+        "description": "Anthropic shipped new Claude coding agents.",
+    }
+    cluster = {"niche": {"id": "ai_tech", "name": "Tech & AI"}, "accounts": [{
+        "id": "cultunofficial2026", "handle": "@cultunofficial2026", "display_name": "CULTUNOFFICIAL2026", "niche_id": "ai_tech"
+    }]}
+    cand = {"id": 55, "niche_id": "ai_tech", "shortcode": "AUTOCAR55", "permalink": "https://instagram.com/p/AUTOCAR55/", "media_type": "CAROUSEL_ALBUM"}
+
+    with patch.object(ContentHarvester, "download_media_3tier", return_value=mock_dl):
+        prep = sched.prepare_plugin_multipage_tasks(99, cand, cluster, ["cultunofficial2026"])
+
+    assert prep["success"] is True
+    assert prep["content_lane"] == "POST"
+    assert len(prep["tasks"]) == 1 and len(prep["tasks"][0]["slide_paths"]) == 2
+
+    with patch.object(MetaReelsPublisher, "preflight_token_check", return_value={"valid": True}), \
+         patch.object(MetaReelsPublisher, "publish_carousel", return_value={"success": True, "media_id": "180000111222", "permalink": "https://www.instagram.com/p/LIVE55/"}) as m_car, \
+         patch.object(MetaReelsPublisher, "publish_photo_story", return_value={"success": True, "media_id": "180000999888"}) as m_st, \
+         patch.object(MetaReelsPublisher, "post_first_comment", return_value={"success": True, "comment_id": "c_55"}):
+        pub_res = sched.execute_plugin_multipage_publish(
+            slot_run_id=99,
+            run={"niche_id": "ai_tech", "reel_id": prep["reel_id"], "candidate_id": 55},
+            payload=prep,
+            dry_run=False,
+        )
+
+    assert pub_res["successful_posts_count"] == 1
+    assert isinstance(m_car.call_args.kwargs["slides"][0], dict)
+    assert m_car.call_args.kwargs["slides"][0]["url"].startswith("https://cult-octopus-agent.onrender.com/output/")
+    assert m_st.call_count == 1
+

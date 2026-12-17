@@ -527,6 +527,14 @@ def create_slot_run(niche_id: str, slot_time: str, slot_date: str, scheduled_for
          WHERE niche_id = ? AND slot_date = ? AND slot_time = ?
            AND status = 'SKIPPED' AND error = 'Removed: schedule changed'
     """, (to_iso(scheduled_for), niche_id, slot_date, slot_time))
+    # Keep PLANNED cadence slots aligned with current OCTOPUS_LIVE_POSTING mode on restart/deploy
+    if not str(slot_time or "").startswith(("manual-", "exact-")):
+        conn.execute("""
+            UPDATE slot_runs
+               SET dry_run = ?
+             WHERE niche_id = ? AND slot_date = ? AND slot_time = ?
+               AND status = 'PLANNED'
+        """, (int(dry_run), niche_id, slot_date, slot_time))
     conn.commit()
     row = conn.execute("SELECT * FROM slot_runs WHERE niche_id = ? AND slot_date = ? AND slot_time = ?",
                        (niche_id, slot_date, slot_time)).fetchone()

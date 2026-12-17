@@ -845,9 +845,16 @@ class PeakTimeScheduler:
         if not dl or (not dl.get("filepath") and not dl.get("slide_paths")):
             return {"success": False, "error": f"Media download failed for {candidate['permalink']}"}
 
-        slide_paths = list(dl.get("slide_paths") or dl.get("slides") or [])
-        if not slide_paths and dl.get("filepath"):
-            slide_paths = [dl["filepath"]]
+        raw_slides_list = list(dl.get("slide_paths") or dl.get("slides") or [])
+        slide_paths: List[str] = []
+        for _item in raw_slides_list:
+            _sp = _item.get("filepath") if isinstance(_item, dict) else str(_item or "")
+            if _sp and Path(_sp).exists():
+                slide_paths.append(str(_sp))
+        if not slide_paths and dl.get("filepath") and Path(str(dl["filepath"])).exists():
+            slide_paths = [str(dl["filepath"])]
+        if not slide_paths:
+            return {"success": False, "error": f"No valid local media files downloaded for {candidate['permalink']}"}
 
         cand_lane = classify_content_lane(candidate.get("media_type"))
         is_post = cand_lane == "POST" or len(slide_paths) > 1 or (
@@ -876,7 +883,9 @@ class PeakTimeScheduler:
             # Unique per-page context so ZERO branding leaks across pages
             ctx = {
                 "caption": raw_caption,
+                "raw_caption": raw_caption,
                 "source_handle": source_handle,
+                "source_username": source_handle,
                 "task_id": page_task_id,
                 "output_dir": str(page_dir),
             }
@@ -1103,18 +1112,44 @@ class PeakTimeScheduler:
             reel_path = t.get("reel_path") or ""
 
             if t.get("content_lane") == "POST" and len(slides) >= 2:
-                slide_urls = [_to_public_url(sp) for sp in slides]
-                res = pub.publish_carousel(slide_urls, caption=caption, story_media_url=story_url, dry_run=False)
+                slide_payloads = [
+                    {
+                        "type": "video" if str(sp).lower().endswith((".mp4", ".mov", ".m4v", ".webm", ".mkv")) else "image",
+                        "filepath": sp,
+                        "url": _to_public_url(sp),
+                    }
+                    for sp in slides
+                ]
+                res = pub.publish_carousel(slides=slide_payloads, caption=caption, dry_run=False, batch_size=4, max_slides=20)
+                if story_url and isinstance(res, dict) and res.get("success"):
+                    try:
+                        res["story_result"] = pub.publish_photo_story(image_public_url=story_url, dry_run=False)
+                    except Exception as st_exc:
+                        logger.warning(f"[{acc_id}] Carousel Companion Story skipped: {st_exc}")
                 m_type = "CAROUSEL_ALBUM"
             elif t.get("content_lane") == "POST" and len(slides) == 1:
-                res = pub.publish_photo(_to_public_url(slides[0]), caption=caption, story_media_url=story_url, dry_run=False)
+                res = pub.publish_photo(image_public_url=_to_public_url(slides[0]), caption=caption, local_path=slides[0], dry_run=False)
+                if story_url and isinstance(res, dict) and res.get("success"):
+                    try:
+                        res["story_result"] = pub.publish_photo_story(image_public_url=story_url, dry_run=False)
+                    except Exception as st_exc:
+                        logger.warning(f"[{acc_id}] Photo Companion Story skipped: {st_exc}")
                 m_type = "IMAGE"
             else:
                 res = pub.publish_reel(_to_public_url(reel_path), caption=caption, auto_share_to_story=bool(story_url), dry_run=False)
                 m_type = "REEL"
 
-            ok = bool(res and (res.get("status") == "success" or res.get("instagram_media_id") or res.get("id")))
-            media_id = (res or {}).get("instagram_media_id") or (res or {}).get("id")
+            ok = bool(
+                res
+                and (
+                    res.get("success")
+                    or res.get("status") == "success"
+                    or res.get("media_id")
+                    or res.get("instagram_media_id")
+                    or res.get("id")
+                )
+            )
+            media_id = (res or {}).get("media_id") or (res or {}).get("instagram_media_id") or (res or {}).get("id")
             post_url = (res or {}).get("permalink") or (res or {}).get("instagram_post_url")
             now_iso = to_iso(utcnow())
             record_broadcast_log({
