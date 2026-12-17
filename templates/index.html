@@ -1357,7 +1357,7 @@
 
               <!-- Add Source Input -->
               <div class="flex gap-2 flex-shrink-0">
-                <input id="podSingleSourceInput" type="text" placeholder="@handle to monitor" 
+                <input id="podSingleSourceInput" type="text" onkeydown="if(event.key==='Enter') submitPodSingleSource()" placeholder="@handle or instagram.com/page link" 
                   class="flex-1 bg-[#FAF8F5] border border-[#E6E0D6] rounded-md px-3 py-1.5 text-xs text-[#1C1917] focus:outline-none focus:border-[#C86237]">
                 <button onclick="submitPodSingleSource()" class="orange-gradient-btn px-3 py-1.5 text-white font-bold text-xs rounded-md">+ Add</button>
               </div>
@@ -3363,10 +3363,10 @@
         <button onclick="closeBulkAddSourcesModal()" class="text-[#78716C] hover:text-[#1C1917] text-xl font-bold">&times;</button>
       </div>
       <div class="space-y-2 text-xs">
-        <label class="block text-[#78716C] font-semibold">Paste Competitor Handles to Scrape (one per line):</label>
-        <textarea id="bulkSourcesTextarea" rows="6" placeholder="dailyfacts&#10;uncover.ai&#10;interestingengineering&#10;physicsfun&#10;mindblowingfacts&#10;science.daily" 
+        <label class="block text-[#78716C] font-semibold">Paste Competitor Handles or Profile Links (one per line):</label>
+        <textarea id="bulkSourcesTextarea" rows="6" placeholder="technology&#10;@uncover.ai&#10;https://www.instagram.com/interestingengineering/" 
           class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md p-3 font-mono text-xs text-[#1C1917] focus:outline-none focus:border-[#C86237]"></textarea>
-        <p class="text-[11px] text-[#78716C]">Octopus will monitor these accounts and automatically download and format their newest reels.</p>
+        <p class="text-[11px] text-[#78716C]">Octopus will extract the handle, link each profile URL, and monitor their newest posts & reels.</p>
       </div>
       <button onclick="submitBulkAddSources()" class="w-full py-2.5 orange-gradient-btn text-white font-bold text-xs rounded-md shadow-md mt-2">
         ⚡ Add Sources to Watchlist
@@ -5210,26 +5210,37 @@
       // Update Column 1: Sources List
       const sourcesContainer = document.getElementById("podSourcesList");
       if (cluster.sources && cluster.sources.length > 0) {
-        sourcesContainer.innerHTML = cluster.sources.map(s => `
-          <div class="p-3 bg-[#FAF8F5] border border-[#E8DCD1] rounded-md flex justify-between items-center gap-2 hover:border-[#E8DCD1] transition">
+        sourcesContainer.innerHTML = cluster.sources.map(s => {
+          const cleanH = normalizeSourceHandle(s.source_value, s.source_type);
+          const isRed = s.source_type === 'reddit_sub';
+          const profUrl = isRed ? `https://reddit.com/r/${encodeURIComponent(cleanH)}` : `https://www.instagram.com/${encodeURIComponent(cleanH)}/`;
+          const shortLinkLabel = isRed ? `reddit.com/r/${cleanH}` : `instagram.com/${cleanH}`;
+          return `
+          <div class="p-3 bg-[#FAF8F5] border border-[#E8DCD1] rounded-md flex justify-between items-center gap-2 hover:border-[#C86237]/40 transition">
             <div class="flex items-center gap-2 min-w-0 flex-1">
-              <span class="text-sm shrink-0">📸</span>
+              <span class="text-sm shrink-0">${isRed ? '👾' : '📸'}</span>
               <div class="min-w-0">
-                <div class="font-bold text-xs text-[#1C1917] truncate">@${s.source_value}</div>
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span class="font-bold text-xs text-[#1C1917] truncate">@${cleanH}</span>
+                </div>
+                <a href="${profUrl}" target="_blank" rel="noopener noreferrer" class="text-[10px] font-mono text-[#C86237] hover:underline truncate block" title="${profUrl}">
+                  🔗 ${shortLinkLabel} ↗
+                </a>
                 ${s.source_bio ? `<div class="text-[10px] text-[#57534E] truncate" title="${String(s.source_bio).replace(/"/g, '&quot;')}">${s.source_bio}</div>` : ''}
                 <div class="text-[10px] text-[#78716C] truncate">Last: ${s.last_scraped_post_id ? s.last_scraped_post_id.slice(0, 10) : 'Pending scan'}</div>
               </div>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
-              <button onclick="triggerScrapeNow('${s.source_value}', '${n.id}')" class="px-2.5 py-1 bg-white hover:bg-[#F7EFE9] border border-[#E8DCD1] text-[#C86237] text-[10px] font-bold rounded-lg whitespace-nowrap shrink-0 transition">
+              <button onclick="triggerScrapeNow('${cleanH}', '${n.id}')" class="px-2.5 py-1 bg-white hover:bg-[#F7EFE9] border border-[#E8DCD1] text-[#C86237] text-[10px] font-bold rounded-lg whitespace-nowrap shrink-0 transition">
                 ⚡ Scrape
               </button>
               <button onclick="removeSource(${s.id})" class="text-[11px] text-[#A8A29E] hover:text-rose-600 px-1 shrink-0">&times;</button>
             </div>
           </div>
-        `).join("");
+        `;
+        }).join("");
       } else {
-        sourcesContainer.innerHTML = `<div class="p-4 text-center text-xs text-[#78716C] bg-[#FAF8F5] rounded-md border border-dashed border-[#E8DCD1]">No source handles added yet. Click <b>+ Bulk Add</b> above!</div>`;
+        sourcesContainer.innerHTML = `<div class="p-4 text-center text-xs text-[#78716C] bg-[#FAF8F5] rounded-md border border-dashed border-[#E8DCD1]">Paste any <b>@handle</b> or <b>https://instagram.com/handle/</b> above and click <b>+ Add</b>!</div>`;
       }
 
       // Update Column 2: Source Tracking Platform Header & Chips
@@ -5242,12 +5253,17 @@
       const chipsContainer = document.getElementById("podTrackedSourcesChips");
       if (chipsContainer) {
         if (cluster.sources && cluster.sources.length > 0) {
-          chipsContainer.innerHTML = cluster.sources.map(s => `
-            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#FAF8F5] border border-[#E8DCD1] text-[10px] font-bold text-[#1C1917] hover:border-[#C86237]/40 transition">
-              <span class="text-xs">📸</span>
-              <span>@${s.source_value}</span>
-            </span>
-          `).join("");
+          chipsContainer.innerHTML = cluster.sources.map(s => {
+            const cleanH = normalizeSourceHandle(s.source_value, s.source_type);
+            const profUrl = s.source_type === 'reddit_sub' ? `https://reddit.com/r/${encodeURIComponent(cleanH)}` : `https://www.instagram.com/${encodeURIComponent(cleanH)}/`;
+            return `
+            <a href="${profUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#FAF8F5] border border-[#E8DCD1] text-[10px] font-bold text-[#1C1917] hover:border-[#C86237]/50 hover:text-[#C86237] transition" title="${profUrl}">
+              <span class="text-xs">${s.source_type === 'reddit_sub' ? '👾' : '📸'}</span>
+              <span>@${cleanH}</span>
+              <span class="text-[9px] text-[#C86237]">↗</span>
+            </a>
+          `;
+          }).join("");
         } else {
           chipsContainer.innerHTML = `<span class="text-[10px] text-[#A8A29E] italic">No sources configured yet. Use "+ Bulk Add" above.</span>`;
         }
@@ -5482,10 +5498,23 @@
       document.getElementById("bulkAddSourcesModal").classList.add("hidden");
     }
 
+    function normalizeSourceHandle(raw, sourceType = "instagram_handle") {
+      let val = String(raw || "").trim();
+      if (!val) return "";
+      if (sourceType === "instagram_handle" || /instagram\.com/i.test(val)) {
+        val = val.split("?")[0].split("#")[0].trim();
+        const m = val.match(/instagram\.com\/([A-Za-z0-9._]+)/i);
+        if (m && m[1] && !["p", "reel", "reels", "stories", "explore", "tv"].includes(m[1].toLowerCase())) {
+          val = m[1];
+        }
+      }
+      return val.replace(/^@+/, "").replace(/^\/+|\/+$/g, "").trim().toLowerCase();
+    }
+
     async function submitBulkAddSources() {
       const text = document.getElementById("bulkSourcesTextarea").value.trim();
       if (!text) return;
-      const lines = text.split("\n").map(l => l.trim().replace("@", "")).filter(Boolean);
+      const lines = text.split("\n").map(l => normalizeSourceHandle(l)).filter(Boolean);
 
       await fetch(`/api/niches/${currentNicheId}/sources/bulk`, {
         method: "POST",
@@ -5495,12 +5524,13 @@
 
       closeBulkAddSourcesModal();
       document.getElementById("bulkSourcesTextarea").value = "";
-      await selectNiche(currentNicheId);
+      delete nicheClusterCache[currentNicheId];
+      await selectNiche(currentNicheId, true);
       await loadDashboard();
     }
 
     async function submitPodSingleSource() {
-      const val = document.getElementById("podSingleSourceInput").value.trim().replace("@", "");
+      const val = normalizeSourceHandle(document.getElementById("podSingleSourceInput").value);
       if (!val) return;
       await fetch(`/api/niches/${currentNicheId}/sources/bulk`, {
         method: "POST",
@@ -5508,7 +5538,8 @@
         body: JSON.stringify({ sources: [val] })
       });
       document.getElementById("podSingleSourceInput").value = "";
-      await selectNiche(currentNicheId);
+      delete nicheClusterCache[currentNicheId];
+      await selectNiche(currentNicheId, true);
       await loadDashboard();
     }
 
@@ -6046,7 +6077,8 @@
         const nicheMeta = NICHE_DISPLAY_MAP[catKey] || { name: catKey.charAt(0).toUpperCase() + catKey.slice(1), icon: "💡", color: "#C86237" };
         const isIg = s.source_type === 'instagram_handle';
         const isReddit = s.source_type === 'reddit_sub';
-        const linkUrl = isIg ? `https://instagram.com/${s.source_value}` : isReddit ? `https://reddit.com/r/${s.source_value}` : '#';
+        const cleanVal = normalizeSourceHandle(s.source_value, s.source_type);
+        const linkUrl = isIg ? `https://www.instagram.com/${cleanVal}/` : isReddit ? `https://reddit.com/r/${cleanVal}` : '#';
 
         return `
           <tr class="hover:bg-[#FAF8F5]/80 transition-fast">
@@ -6078,11 +6110,12 @@
                 </div>
                 <div>
                   <div class="font-bold text-xs text-[#1C1917] flex items-center gap-1.5">
-                    <a href="${linkUrl}" target="_blank" class="hover:text-[#C86237] hover:underline flex items-center gap-1">
-                      <span>@${s.source_value}</span>
+                    <a href="${linkUrl}" target="_blank" rel="noopener noreferrer" class="hover:text-[#C86237] hover:underline flex items-center gap-1">
+                      <span>@${cleanVal}</span>
                       <span class="text-[10px] text-[#A8A29E]">↗</span>
                     </a>
                   </div>
+                  ${isIg ? `<a href="${linkUrl}" target="_blank" rel="noopener noreferrer" class="text-[10px] font-mono text-[#78716C] hover:text-[#C86237] hover:underline block">https://www.instagram.com/${cleanVal}/</a>` : ''}
                   <div class="flex items-center gap-1 text-[9px] text-emerald-700 font-semibold mt-0.5">
                     <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                     <span>24/7 Monitor Active</span>
@@ -6416,9 +6449,9 @@
       const typeSelect = document.getElementById("addSrcType");
       const catSelect = document.getElementById("addSrcCategory");
 
-      const rawHandle = (handleInput?.value || "").trim().replace("@", "");
       const sourceType = typeSelect?.value || "instagram_handle";
-      const category = catSelect?.value || "information";
+      const rawHandle = normalizeSourceHandle(handleInput?.value || "", sourceType);
+      const category = catSelect?.value || "ai_tech";
 
       if (!rawHandle) return alert("Please enter a competitor handle or subreddit name!");
 

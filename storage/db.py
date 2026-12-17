@@ -629,6 +629,19 @@ def get_recent_broadcast_activity(limit: int = 100) -> List[Dict]:
     conn.close()
     return cache_set(key, rows, ttl=20.0)
 
+def _enrich_source_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    s_type = str(row.get("source_type") or "instagram_handle").lower()
+    clean_val = normalize_source_handle(row.get("source_value", ""), source_type=s_type)
+    row["source_value"] = clean_val or str(row.get("source_value") or "").strip().lstrip("@")
+    if s_type == "instagram_handle" and row["source_value"]:
+        row["source_url"] = f"https://www.instagram.com/{row['source_value']}/"
+    elif s_type == "reddit_sub" and row["source_value"]:
+        row["source_url"] = f"https://www.reddit.com/r/{row['source_value']}/"
+    else:
+        row["source_url"] = ""
+    return row
+
+
 # Sources operations
 def get_monitored_sources() -> List[Dict]:
     key = _ck("sources:all")
@@ -638,7 +651,7 @@ def get_monitored_sources() -> List[Dict]:
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM monitored_sources WHERE is_active = 1 ORDER BY category, id")
-    rows = [dict(row) for row in cursor.fetchall()]
+    rows = [_enrich_source_row(dict(row)) for row in cursor.fetchall()]
     conn.close()
     return cache_set(key, rows, ttl=30.0)
 
@@ -653,6 +666,27 @@ def get_active_sources_by_type(source_type: str = "instagram_handle") -> List[Di
     rows = [dict(row) for row in cursor.fetchall()]
     conn.close()
     return rows
+
+def normalize_source_handle(raw_value: str, source_type: str = "instagram_handle") -> str:
+    """
+    Normalizes an Instagram source handle or full profile URL (e.g.
+    `https://www.instagram.com/technology/?igsh=...` or `@technology`) into the
+    canonical handle (`technology`) for clean display and Apify scraping.
+    """
+    import re as _re
+    val = str(raw_value or "").strip()
+    if not val:
+        return ""
+    if str(source_type or "instagram_handle").lower() == "instagram_handle" or "instagram.com" in val.lower():
+        # Strip protocol + instagram.com domain if user pasted a full profile URL
+        val = val.split("?", 1)[0].split("#", 1)[0].strip()
+        m_ig = _re.search(r"instagram\.com/([A-Za-z0-9._]+)", val, _re.IGNORECASE)
+        if m_ig:
+            seg = m_ig.group(1)
+            if seg.lower() not in ("p", "reel", "reels", "stories", "explore", "tv"):
+                val = seg
+    return val.strip().lstrip("@").strip("/").lower()
+
 
 def add_monitored_source(*args, **kwargs):
     if len(args) == 1 and isinstance(args[0], dict):
@@ -671,12 +705,13 @@ def add_monitored_source(*args, **kwargs):
         auto_publish = args[4] if len(args) > 4 else kwargs.get("auto_publish", 1)
         niche_id = kwargs.get("niche_id") or category
 
+    clean_val = normalize_source_handle(source_value, source_type=source_type)
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute("""
         INSERT INTO monitored_sources (source_type, source_value, category, target_account_id, auto_publish, niche_id)
         VALUES (?, ?, ?, ?, ?, ?)
-    """, (source_type, source_value.strip().lstrip("@"), category, target_account_id or category, auto_publish, niche_id))
+    """, (source_type, clean_val, category, target_account_id or category, auto_publish, niche_id))
     conn.commit()
     conn.close()
     invalidate_dashboard_cache()
@@ -856,7 +891,7 @@ def get_niche_cluster(niche_id: str, allow_placeholders: bool = False) -> Dict[s
         WHERE (niche_id = :nid OR (niche_id IS NULL AND category = :nid)) AND is_active = 1
         ORDER BY id
     """, {"nid": niche_id})
-    sources = [dict(r) for r in cursor.fetchall()]
+    sources = [_enrich_source_row(dict(r)) for r in cursor.fetchall()]
     
     # 3. Recent broadcasts for this niche
     cursor.execute("""
@@ -962,7 +997,7 @@ def bulk_add_sources_to_niche(niche_id: str, source_handles: List[str]) -> int:
     cursor = conn.cursor()
     count = 0
     for h in source_handles:
-        clean_handle = h.strip().lstrip("@")
+        clean_handle = normalize_source_handle(h, source_type="instagram_handle")
         if not clean_handle:
             continue
         cursor.execute("""
