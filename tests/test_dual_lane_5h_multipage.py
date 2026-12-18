@@ -41,10 +41,14 @@ def test_12_dual_lane_ist_slots_are_100_percent_peak_safe():
 
 
 def test_dual_lane_scorer_accepts_posts_and_reels_and_fills_12_slots(tmp_path, monkeypatch):
+    import config as cfg_mod
     import storage.db as db
+    import storage.db_driver as drv_mod
     from storage.scheduler_db import init_scheduler_tables, upsert_candidate
 
     monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setattr(cfg_mod.settings, "DATABASE_URL", "")
+    monkeypatch.setattr(drv_mod, "_PG_POOL", None)
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "dual_lane.db")
     db.init_octopus_db()
     init_scheduler_tables()
@@ -99,11 +103,15 @@ def test_dual_lane_scorer_accepts_posts_and_reels_and_fills_12_slots(tmp_path, m
 
 
 def test_sorted_multipage_plugin_editing_and_zero_leak_multiplication(tmp_path, monkeypatch):
+    import config as cfg_mod
     import storage.db as db
+    import storage.db_driver as drv_mod
     from config import settings
     from storage.scheduler_db import create_slot_run, init_scheduler_tables, upsert_candidate
 
     monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setattr(cfg_mod.settings, "DATABASE_URL", "")
+    monkeypatch.setattr(drv_mod, "_PG_POOL", None)
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "multipage.db")
     monkeypatch.setattr(settings, "OUTPUT_DIR", tmp_path / "output")
     (tmp_path / "output").mkdir(parents=True, exist_ok=True)

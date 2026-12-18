@@ -340,3 +340,87 @@ def test_24_7_autonomous_carousel_dict_slides_and_live_publish(tmp_path, monkeyp
     assert m_car.call_args.kwargs["slides"][0]["url"].startswith("https://cult-octopus-agent.onrender.com/output/")
     assert m_st.call_count == 1
 
+
+def test_next_ist_peak_open_and_empty_pool_offpeak_prepare(tmp_path, monkeypatch):
+    """
+    Verifies two 24/7 autonomy fixes:
+      1. Boot/harvest during off-peak gap (12:28 IST) or night blackout (23:22 IST) queues
+         harvest:window_open_retry at the exact next IST peak open (+45s) instead of waiting 5h.
+      2. prepare_slot running at T-30m (12:14 IST, inside 11:30-12:30 off-peak gap) for a live
+         12:40 IST peak slot with an empty pool harvests cleanly instead of skipping the slot.
+    """
+    from zoneinfo import ZoneInfo
+    import config as cfg_mod
+    from scheduler.peak_scheduler import next_ist_peak_open_utc
+    from storage.db import add_monitored_source, create_or_update_niche
+    from storage.scheduler_db import create_slot_run, get_slot_run, init_scheduler_tables
+
+    _setup_isolated_db(tmp_path, monkeypatch)
+    init_scheduler_tables()
+    monkeypatch.setattr(cfg_mod.settings, "DATA_DIR", tmp_path)
+
+    ist = ZoneInfo("Asia/Kolkata")
+    # 12:28 IST off-peak gap -> opens at 12:30:45 IST same day
+    dt_gap = datetime(2026, 12, 18, 12, 28, tzinfo=ist).astimezone(timezone.utc)
+    open_lunch = next_ist_peak_open_utc(dt_gap).astimezone(ist)
+    assert (open_lunch.hour, open_lunch.minute, open_lunch.second) == (12, 30, 45)
+
+    # 23:22 IST night blackout -> opens at 08:30:45 IST next day
+    dt_night = datetime(2026, 12, 17, 23, 22, tzinfo=ist).astimezone(timezone.utc)
+    open_morning = next_ist_peak_open_utc(dt_night).astimezone(ist)
+    assert open_morning.day == 18 and (open_morning.hour, open_morning.minute, open_morning.second) == (8, 30, 45)
+
+    create_or_update_niche({
+        "id": "ai_tech", "name": "Tech & AI", "description": "Tech",
+        "brand_color": "#CCFF00", "avatar_icon": "💡", "default_hashtags": "#ai #tech",
+    })
+    add_or_update_account({
+        "id": "cultunofficial2026", "handle": "@cultunofficial2026", "display_name": "CULTUNOFFICIAL2026",
+        "niche": "Tech & AI", "niche_id": "ai_tech", "ig_user_id": "17841440377635696",
+        "access_token": "EAAG_LIVE_TEST_TOKEN_VALID_999999", "brand_color": "#CCFF00",
+    })
+    add_monitored_source("instagram_handle", "technology", "ai_tech")
+
+    fake_sched_engine = MagicMock()
+    fake_sched_engine.running = True
+    sched = PeakTimeScheduler(dry_run=False)
+    sched.scheduler = fake_sched_engine
+
+    # 12:28 IST gated harvest must schedule harvest:window_open_retry
+    with patch("storage.scheduler_db.utcnow", return_value=dt_gap), \
+         patch("scheduler.peak_scheduler.utcnow", return_value=dt_gap):
+        res = sched.harvest_all_eligible_niches(force=False)
+    assert res["status"] == "gated"
+    assert any(c.kwargs.get("id") == "harvest:window_open_retry" for c in fake_sched_engine.add_job.call_args_list)
+
+    # 12:14 IST prepare_slot for 12:44 IST peak slot must trigger batched harvest via check_window_at=12:44 IST
+    prep_now = datetime(2026, 12, 18, 12, 14, tzinfo=ist).astimezone(timezone.utc)
+    slot_dt = datetime(2026, 12, 18, 12, 44, tzinfo=ist).astimezone(timezone.utc)
+    run = create_slot_run("ai_tech", "12:40", "2026-12-18", slot_dt, dry_run=False)
+
+    fake_builder = MagicMock(return_value="slot_r1")
+    sched._media_builder = fake_builder
+    called_windows = []
+
+    def _fake_batch_harvest(force=False, check_window_at=None):
+        called_windows.append(check_window_at)
+        from storage.scheduler_db import upsert_candidate
+        upsert_candidate({
+            "niche_id": "ai_tech", "source_handle": "technology", "shortcode": "TECH_OFFPEAK_1",
+            "permalink": "https://www.instagram.com/p/TECH_OFFPEAK_1/", "caption": "Claude AI update #ai #tech",
+            "posted_at": to_iso(prep_now - timedelta(hours=2)), "like_count": 5000, "comments_count": 120,
+            "source_followers": 100000, "media_type": "CAROUSEL_ALBUM",
+        })
+        sched.scorer.score_niche("ai_tech", now=prep_now)
+        return {"status": "success", "apify_cost_usd": 0.0027}
+
+    sched.scorer.use_llm = False
+    with patch.object(sched, "harvest_all_eligible_niches", side_effect=_fake_batch_harvest), \
+         patch.object(sched.fanout, "prepare_broadcast", return_value={"success": True, "tasks": [{"account_id": "cultunofficial2026"}]}):
+        out_run = sched.prepare_slot(run["id"], now=prep_now)
+
+    assert len(called_windows) == 1 and called_windows[0] == slot_dt
+    assert out_run["status"] in ("READY", "AWAITING_APPROVAL", "APPROVED")
+    assert out_run["candidate_id"] is not None
+
+

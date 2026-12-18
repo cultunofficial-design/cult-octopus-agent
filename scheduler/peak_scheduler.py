@@ -91,6 +91,28 @@ DEFAULT_MIN_LIVE_SPACING_MINUTES = 180
 DEFAULT_SAFE_DAILY_QUOTA = 4
 
 
+def next_ist_peak_open_utc(
+    now_utc: Optional[datetime] = None,
+    tz_name: str = "Asia/Kolkata",
+    offset_seconds: int = 45,
+) -> datetime:
+    """
+    Returns the UTC timestamp of the next IST peak window opening (+offset_seconds)
+    so gated/startup harvests never sleep 5 hours across a freshly opened window.
+    """
+    now = now_utc or utcnow()
+    tz = ZoneInfo(tz_name)
+    local_dt = now.astimezone(tz)
+    mins = local_dt.hour * 60 + local_dt.minute
+    day_base = datetime(local_dt.year, local_dt.month, local_dt.day, tzinfo=tz)
+    for _, start_m, _ in IST_PEAK_WINDOWS:
+        if mins < start_m:
+            return (day_base + timedelta(minutes=start_m, seconds=offset_seconds)).astimezone(timezone.utc)
+    tomorrow_base = day_base + timedelta(days=1)
+    first_start_m = IST_PEAK_WINDOWS[0][1]
+    return (tomorrow_base + timedelta(minutes=first_start_m, seconds=offset_seconds)).astimezone(timezone.utc)
+
+
 def check_ist_pre_scan_gate(
     account: Optional[Dict[str, Any]] = None,
     niche_id: Optional[str] = None,
@@ -606,7 +628,7 @@ class PeakTimeScheduler:
         if trigger_immediate_harvest:
             def _bg_harvest():
                 try:
-                    self.harvest_niche(niche_id, force=False)
+                    self.harvest_all_eligible_niches(force=False)
                 except Exception as exc:
                     logger.warning(f"[{niche_id}] immediate auto-harvest error: {exc}")
             threading.Thread(target=_bg_harvest, daemon=True).start()
@@ -624,19 +646,48 @@ class PeakTimeScheduler:
             "immediate_harvest_started": harvest_started,
         }
 
+    def _schedule_window_open_harvest_retry(self, now_utc: Optional[datetime] = None) -> Optional[datetime]:
+        """Schedules a one-shot retry at the next IST peak window opening (+45s) when gated."""
+        if not (self.scheduler and self.scheduler.running):
+            return None
+        try:
+            from apscheduler.triggers.date import DateTrigger
+            target_utc = next_ist_peak_open_utc(now_utc=now_utc, tz_name=self.tz_name, offset_seconds=45)
+            self.scheduler.add_job(
+                self.harvest_all_eligible_niches,
+                DateTrigger(run_date=target_utc),
+                id="harvest:window_open_retry",
+                replace_existing=True,
+                misfire_grace_time=900,
+            )
+            logger.info(
+                f"Queued next-window batched harvest retry at "
+                f"{target_utc.astimezone(ZoneInfo(self.tz_name)).strftime('%Y-%m-%d %H:%M:%S IST')}."
+            )
+            return target_utc
+        except Exception as exc:
+            logger.debug(f"Could not queue window-open harvest retry: {exc}")
+            return None
+
     # ------------------------------------------------------------------ harvest
-    def harvest_all_eligible_niches(self, force: bool = False) -> Dict[str, Any]:
+    def harvest_all_eligible_niches(
+        self,
+        force: bool = False,
+        check_window_at: Optional[datetime] = None,
+    ) -> Dict[str, Any]:
         """
         Single coordinator-level batched Apify harvest ($5/mo free-tier safe):
           1. Enforces IST Peak Windows (08:30-11:30, 12:30-16:30, 17:00-21:30 IST);
-             spends $0.00 during Night Blackout (21:30-08:30) and Off-Peak Gaps.
-          2. Enforces 150-minute minimum cooldown across restarts/deploys.
+             spends $0.00 during Night Blackout (21:30-08:30) and Off-Peak Gaps,
+             and schedules a one-shot retry when the next IST peak window opens.
+          2. Enforces 270-minute minimum cooldown across restarts/deploys.
           3. Only includes niches that have BOTH active sources AND >=1 connected Meta account.
           4. Fires ONE single batched Apify Actor call across all eligible handles.
         """
         if not force:
-            gate = check_ist_pre_scan_gate(tz_name=self.tz_name)
+            gate = check_ist_pre_scan_gate(now_utc=check_window_at, tz_name=self.tz_name)
             if not gate.get("eligible"):
+                self._schedule_window_open_harvest_retry(now_utc=check_window_at)
                 logger.info(f"Batched harvest skipped ($0.00): {gate.get('reason')}")
                 return {"status": "gated", "apify_cost_usd": 0.0, "gate": gate}
 
@@ -1374,13 +1425,49 @@ class PeakTimeScheduler:
                 preferred_lane=preferred_lane,
             )
             if not ranked:
-                # Pool empty -> one on-demand harvest (respecting IST gate), then retry
-                self.harvest_niche(niche_id)
-                ranked = self.scorer.rank_for_slot(
-                    niche_id, sched, now=now,
-                    day_start_utc=local_day_start.astimezone(timezone.utc),
-                    preferred_lane=preferred_lane,
+                # Pool empty -> run on-demand harvest when either NOW or the upcoming slot publish time
+                # falls inside an active IST Peak Window (fixes T-30m off-peak buffers at 08:15/12:10/16:45 IST),
+                # while strictly preserving the 270-minute Apify cooldown and $5/mo cap.
+                slot_sched_dt = from_iso(run.get("scheduled_for"))
+                now_gate = check_ist_pre_scan_gate(now_utc=now, tz_name=self.tz_name)
+                slot_gate = (
+                    check_ist_pre_scan_gate(now_utc=slot_sched_dt, tz_name=self.tz_name)
+                    if slot_sched_dt else now_gate
                 )
+                effective_window_dt = None
+                if now_gate.get("eligible"):
+                    effective_window_dt = now
+                elif slot_gate.get("eligible"):
+                    effective_window_dt = slot_sched_dt
+
+                if effective_window_dt is not None:
+                    self.harvest_all_eligible_niches(force=False, check_window_at=effective_window_dt)
+                    ranked = self.scorer.rank_for_slot(
+                        niche_id, sched, now=now,
+                        day_start_utc=local_day_start.astimezone(timezone.utc),
+                        preferred_lane=preferred_lane,
+                    )
+                    if not ranked:
+                        # Meta Discovery fallback / mocked worker fallback when Apify yielded nothing and cooldown isn't locked
+                        try:
+                            from scrapers.apify_harvester import ApifyCooldownGuard
+                            cd_ok = ApifyCooldownGuard().can_run()
+                        except Exception:
+                            cd_ok = True
+                        if cd_ok:
+                            self.harvest_niche(niche_id, force=not now_gate.get("eligible"))
+                            ranked = self.scorer.rank_for_slot(
+                                niche_id, sched, now=now,
+                                day_start_utc=local_day_start.astimezone(timezone.utc),
+                                preferred_lane=preferred_lane,
+                            )
+                else:
+                    self.harvest_niche(niche_id)
+                    ranked = self.scorer.rank_for_slot(
+                        niche_id, sched, now=now,
+                        day_start_utc=local_day_start.astimezone(timezone.utc),
+                        preferred_lane=preferred_lane,
+                    )
             excl = set(exclude_candidate_ids or [])
             ranked = [c for c in ranked if c["id"] not in excl]
             if run.get("candidate_id"):

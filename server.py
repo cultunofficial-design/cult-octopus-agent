@@ -388,11 +388,13 @@ def bulk_add_niche_accounts(niche_id: str, req: BulkNicheAccountsRequest):
 def bulk_add_niche_sources(niche_id: str, req: BulkNicheSourcesRequest):
     count = bulk_add_sources_to_niche(niche_id, req.sources)
     try:
+        from storage.scheduler_db import get_candidates
         swarm_coordinator.refresh_agents()
-        get_peak_scheduler().ensure_niche_armed(niche_id, trigger_immediate_harvest=False)
+        pool_empty = not get_candidates(niche_id, statuses=["DISCOVERED", "SCORED"], limit=1)
+        get_peak_scheduler().ensure_niche_armed(niche_id, trigger_immediate_harvest=pool_empty)
     except Exception as e:
         logger.warning(f"Auto-arm on bulk sources skipped: {e}")
-    return {"status": "success", "count": count, "message": f"Added {count} sources to niche {niche_id} (queued for next batched IST peak scan; click Harvest Now to run immediately)"}
+    return {"status": "success", "count": count, "message": f"Added {count} sources to niche {niche_id} (queued for batched IST peak scan; click Scrape Now to run immediately)"}
 
 @app.delete("/api/niches/{niche_id}/sources")
 def clear_all_niche_sources(niche_id: str):
@@ -695,8 +697,10 @@ def create_source(req: SourceRequest):
     )
     def _arm_src_bg(cat: str):
         try:
+            from storage.scheduler_db import get_candidates
             swarm_coordinator.refresh_agents()
-            get_peak_scheduler().ensure_niche_armed(cat, trigger_immediate_harvest=False)
+            pool_empty = not get_candidates(cat, statuses=["DISCOVERED", "SCORED"], limit=1)
+            get_peak_scheduler().ensure_niche_armed(cat, trigger_immediate_harvest=pool_empty)
         except Exception as e:
             logger.warning(f"Background auto-arm on source add skipped: {e}")
     threading.Thread(target=_arm_src_bg, args=(req.category,), daemon=True).start()
