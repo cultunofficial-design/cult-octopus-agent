@@ -6480,13 +6480,34 @@
     }
 
     async function triggerScrapeNow(handle, category) {
-      alert(`⚡ Scraping latest reel from @${handle} and compositing template logo...`);
-      await fetch("/api/instagram/scrape-now", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ handle, category, auto_publish: true, dry_run: isDryRunMode() })
-      });
-      setTimeout(loadDashboard, 3500);
+      const box = document.getElementById("podApifyScrapeStatus");
+      if (box) {
+        box.className = "p-2 rounded-md text-[11px] font-semibold bg-[#FAF8F5] border border-[#E8DCD1] text-[#78716C] block";
+        box.innerText = `⏳ Scraping @${handle}, running [${category}] plugin branding & publishing...`;
+      }
+      try {
+        const res = await fetch("/api/instagram/scrape-now", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ handle, category, auto_publish: true, dry_run: isDryRunMode() })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.detail || `HTTP ${res.status}`);
+        }
+        if (box) {
+          box.className = "p-2 rounded-md text-[11px] font-semibold bg-emerald-50 border border-emerald-200 text-emerald-800 block";
+          box.innerText = `✅ ${data.message || `Queued @${handle} pipeline!`}`;
+        }
+        setTimeout(loadDashboard, 5000);
+      } catch (e) {
+        if (box) {
+          box.className = "p-2 rounded-md text-[11px] font-semibold bg-rose-50 border border-rose-200 text-rose-800 block";
+          box.innerText = `❌ Scrape & publish failed: ${e.message}`;
+        } else {
+          alert(`Scrape failed: ${e.message}`);
+        }
+      }
     }
 
     async function triggerDaemonCycle() {

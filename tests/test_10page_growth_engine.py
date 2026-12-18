@@ -424,3 +424,79 @@ def test_next_ist_peak_open_and_empty_pool_offpeak_prepare(tmp_path, monkeypatch
     assert out_run["candidate_id"] is not None
 
 
+def test_source_scrape_now_routes_carousel_through_plugin_pipeline(tmp_path, monkeypatch):
+    """
+    Verifies POST /api/instagram/scrape-now (source-card `⚡ Scrape` button) scores scraped items
+    into reel_candidates and executes PeakTimeScheduler.run_slot_now with candidate_id & auto_publish.
+    """
+    from fastapi.testclient import TestClient
+    import config as cfg_mod
+    import server as srv_mod
+    from scrapers.apify_harvester import ApifyBatchedHarvester
+    from storage.db import add_monitored_source, create_or_update_niche
+    from storage.scheduler_db import get_candidates, init_scheduler_tables
+
+    _setup_isolated_db(tmp_path, monkeypatch)
+    init_scheduler_tables()
+    monkeypatch.setattr(cfg_mod.settings, "DASHBOARD_API_KEY", "")
+    monkeypatch.setenv("OCTOPUS_LIVE_POSTING", "true")
+
+    create_or_update_niche({
+        "id": "ai_tech", "name": "Tech & AI", "description": "Tech",
+        "brand_color": "#CCFF00", "plugin_id": "tech_ai_informative_cult",
+    })
+    add_or_update_account({
+        "id": "cultunofficial2026", "handle": "@cultunofficial2026", "display_name": "CULTUNOFFICIAL2026",
+        "niche": "Tech & AI", "niche_id": "ai_tech", "ig_user_id": "17841440377635696",
+        "access_token": "EAAG_LIVE_TEST_TOKEN_VALID_999999", "brand_color": "#CCFF00",
+    })
+    add_monitored_source("instagram_handle", "technology", "ai_tech")
+
+    fake_scan = {
+        "status": "success",
+        "items": [{
+            "shortCode": "DhScrapeTest1",
+            "url": "https://www.instagram.com/p/DhScrapeTest1/",
+            "ownerUsername": "technology",
+            "caption": "Anthropic Claude voice update #ai #tech",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "likesCount": 4200,
+            "commentsCount": 85,
+            "media_type": "CAROUSEL_ALBUM",
+            "post_type": "Sidecar",
+        }],
+    }
+    captured = {}
+
+    def _fake_run_slot_now(niche_id, dry_run=True, background=True, candidate_id=None, target_account_id=None, auto_publish=True):
+        captured.update({
+            "niche_id": niche_id,
+            "dry_run": dry_run,
+            "background": background,
+            "candidate_id": candidate_id,
+            "auto_publish": auto_publish,
+        })
+        return {"id": 1, "status": "DONE"}
+
+    sched = srv_mod.get_peak_scheduler()
+    with patch.object(ApifyBatchedHarvester, "is_configured", new=True), \
+         patch.object(ApifyBatchedHarvester, "scan_handles_batched", return_value=fake_scan), \
+         patch.object(sched, "run_slot_now", side_effect=_fake_run_slot_now):
+        client = TestClient(srv_mod.app)
+        resp = client.post("/api/instagram/scrape-now", json={
+            "handle": "technology",
+            "category": "ai_tech",
+            "auto_publish": True,
+            "dry_run": False,
+        })
+
+    assert resp.status_code == 200
+    assert captured["niche_id"] == "ai_tech"
+    assert captured["dry_run"] is False
+    assert captured["auto_publish"] is True
+    assert captured["candidate_id"] is not None
+    cands = get_candidates("ai_tech", statuses=["SCORED", "DISCOVERED"], limit=10)
+    assert any(c["shortcode"] == "DhScrapeTest1" for c in cands)
+
+
+

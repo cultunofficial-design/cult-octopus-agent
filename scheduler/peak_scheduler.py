@@ -1730,14 +1730,35 @@ class PeakTimeScheduler:
         return get_slot_run(slot_run_id)
 
     # ------------------------------------------------------------------ manual trigger
-    def run_slot_now(self, niche_id: str, dry_run: bool = True, background: bool = True) -> Dict[str, Any]:
+    def run_slot_now(
+        self,
+        niche_id: str,
+        dry_run: bool = True,
+        background: bool = True,
+        candidate_id: Optional[int] = None,
+        target_account_id: Optional[str] = None,
+        auto_publish: bool = True,
+    ) -> Dict[str, Any]:
         now = utcnow()
         local = now.astimezone(ZoneInfo(self.tz_name))
-        run = create_slot_run(niche_id, f"manual-{local.strftime('%H%M%S')}", local.date().isoformat(), now, dry_run=dry_run)
+        run = create_slot_run(
+            niche_id,
+            f"manual-{local.strftime('%H%M%S')}",
+            local.date().isoformat(),
+            now,
+            dry_run=dry_run,
+            target_account_id=target_account_id,
+        )
+        if candidate_id is not None:
+            update_slot_run(run["id"], {"candidate_id": candidate_id})
 
         def _go():
             self.prepare_slot(run["id"], now=now)
+            if not auto_publish:
+                return
             r = get_slot_run(run["id"])
+            if r and r["status"] in ("SKIPPED", "FAILED"):
+                return
             if r and r["status"] == "AWAITING_APPROVAL":
                 self.approve_slot(run["id"])
             self.publish_slot(run["id"], now=utcnow())

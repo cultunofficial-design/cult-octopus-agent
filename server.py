@@ -1067,79 +1067,104 @@ def regenerate_pipeline_copy(req: PipelineRegenerateRequest):
 
 @app.post("/api/instagram/scrape-now")
 def scrape_instagram_now(req: InstagramScrapeRequest, background_tasks: BackgroundTasks):
+    """
+    Scrapes the latest post/carousel/reel from `@handle`, scores it into the niche candidate pool,
+    runs niche-plugin branding (Carousels, Photos, & Reels), and publishes when `auto_publish=True`.
+    """
+    clean_handle = req.handle.strip().lstrip("@").lower()
+    niche_id = (req.category or "ai_tech").strip()
+
     def worker():
         from scrapers.apify_harvester import ApifyBatchedHarvester
+        from storage.scheduler_db import from_iso, get_candidates, to_iso, upsert_candidate
+
         apify = ApifyBatchedHarvester()
         harvester = InstagramHarvester()
-        content_harvester = ContentHarvester()
-        enricher = AIEnricher()
-        compositor = VideoCompositor()
+        sched = get_peak_scheduler()
+        picked_cand_id = None
 
-        reel = None
+        items = []
         if apify.is_configured:
-            scan = apify.scan_handles_batched([req.handle])
+            scan = apify.scan_handles_batched([clean_handle])
             items = scan.get("items") or []
-            if items:
-                picked = next((it for it in items if it.get("post_type") == "Video"), items[0])
-                reel = {
-                    "reel_id": picked.get("shortCode"),
-                    "permalink": picked.get("url"),
-                    "caption": picked.get("caption", ""),
-                }
-        if not reel:
-            reel = harvester.get_latest_reel_from_handle(req.handle)
-        if not reel or not reel.get("permalink"):
-            logger.warning(f"Could not discover latest reel for @{req.handle}")
+
+        if items:
+            for it in items:
+                sc = (it.get("shortCode") or "").strip()
+                url = (it.get("url") or "").strip()
+                if not sc or not url:
+                    continue
+                ts = from_iso(it.get("timestamp"))
+                cid = upsert_candidate({
+                    "niche_id": niche_id,
+                    "source_handle": (it.get("ownerUsername") or clean_handle).strip().lstrip("@").lower(),
+                    "shortcode": sc,
+                    "permalink": url,
+                    "caption": it.get("caption", ""),
+                    "posted_at": to_iso(ts) if ts else None,
+                    "like_count": it.get("likesCount"),
+                    "comments_count": it.get("commentsCount"),
+                    "view_count": it.get("videoViewCount"),
+                    "media_type": it.get("media_type", "VIDEO"),
+                })
+                if picked_cand_id is None and cid is not None:
+                    picked_cand_id = cid
+            try:
+                sched.scorer.score_niche(niche_id)
+            except Exception as exc:
+                logger.warning(f"[{niche_id}] score_niche after scrape-now skipped: {exc}")
+        else:
+            reel = harvester.get_latest_reel_from_handle(clean_handle)
+            if reel and reel.get("permalink"):
+                sc = reel.get("reel_id") or f"ig_{str(uuid.uuid4())[:8]}"
+                picked_cand_id = upsert_candidate({
+                    "niche_id": niche_id,
+                    "source_handle": clean_handle,
+                    "shortcode": sc,
+                    "permalink": reel["permalink"],
+                    "caption": reel.get("caption", ""),
+                    "media_type": "VIDEO",
+                })
+                try:
+                    sched.scorer.score_niche(niche_id)
+                except Exception:
+                    pass
+
+        # Pick highest-scoring ready candidate from this source handle if available
+        scored = [
+            c for c in get_candidates(niche_id, statuses=["SCORED", "DISCOVERED"], limit=30)
+            if (c.get("source_handle") or "").strip().lstrip("@").lower() == clean_handle
+        ]
+        if scored:
+            picked_cand_id = scored[0]["id"]
+
+        if not picked_cand_id:
+            logger.warning(f"[{niche_id}] scrape-now found no eligible candidate for @{clean_handle}")
             return
 
-        task_id = f"ig_{req.handle.lstrip('@').replace('.', '_')}_{str(uuid.uuid4())[:6]}"
-        dl = content_harvester.download_media_3tier(reel["permalink"], custom_id=task_id, apify_harvester=apify)
-        if not dl or not dl.get("filepath"):
-            dl = harvester.download_reel(reel["permalink"], task_id)
-            
-        if dl and dl.get("filepath"):
-            target_acc = get_account_by_id(req.target_account_id or req.category)
-            if not target_acc:
-                all_accs = get_all_accounts(active_only=True)
-                target_acc = all_accs[0] if all_accs else None
-                
-            ch = ChannelProfile(
-                handle=target_acc["handle"],
-                display_name=target_acc["display_name"],
-                niche=target_acc["niche"],
-                logo_filename=f"logo_{target_acc['id']}.png",
-                subreddits=[], default_hashtags=[], cta_link="bit.ly/free-ai-newsletter"
-            )
-            enriched = enricher.generate_hook_and_caption(dl.get("title", ""), dl.get("description", ""), ch)
-            rendered = compositor.build_reel(
-                raw_video_path=dl["filepath"],
-                hook_text=enriched["hook_text"],
-                channel=ch,
-                output_filename=f"{task_id}_{target_acc['id']}.mp4",
-                credit_handle=req.handle
-            )
-            if rendered:
-                insert_or_update_reel({
-                    "id": task_id,
-                    "source_url": reel["permalink"],
-                    "original_title": dl.get("title"),
-                    "hook_text": enriched["hook_text"],
-                    "caption": f"{enriched['full_caption']}\n\nSource: @{req.handle.lstrip('@')}",
-                    "raw_video_path": dl["filepath"],
-                    "rendered_video_path": rendered,
-                    "rendered_filename": f"{task_id}_{target_acc['id']}.mp4",
-                    "status": "READY_FOR_PUBLISH"
-                })
-                if telegram_bot.is_configured():
-                    telegram_bot.send_broadcast_preview(
-                        video_path=rendered,
-                        hook_text=f"Scraped from @{req.handle}: {enriched['hook_text']}",
-                        reel_id=task_id,
-                        accounts=get_all_accounts(active_only=True)
-                    )
+        live_allowed = (
+            os.getenv("OCTOPUS_LIVE_POSTING", "false").strip().lower() in ("1", "true", "yes")
+            or (not bool(sched.dry_run))
+        )
+        effective_dry = bool(req.dry_run) or (not live_allowed)
+        target_acc_id = req.target_account_id if (req.target_account_id and req.target_account_id != niche_id) else None
+        sched.run_slot_now(
+            niche_id=niche_id,
+            dry_run=effective_dry,
+            background=False,
+            candidate_id=picked_cand_id,
+            target_account_id=target_acc_id,
+            auto_publish=bool(req.auto_publish),
+        )
 
     background_tasks.add_task(worker)
-    return {"status": "queued", "message": f"Scraping newest reel from @{req.handle} with template logo..."}
+    return {
+        "status": "queued",
+        "handle": clean_handle,
+        "niche_id": niche_id,
+        "auto_publish": bool(req.auto_publish),
+        "message": f"Scraping newest post/reel from @{clean_handle}, running [{niche_id}] plugin pipeline...",
+    }
 
 @app.post("/api/daemon/cycle")
 def run_daemon_cycle(background_tasks: BackgroundTasks):
