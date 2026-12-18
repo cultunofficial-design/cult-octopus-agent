@@ -1544,8 +1544,14 @@ class CarouselBrandSwapper:
           2. Static bottom editorial cover card (e.g. `——— TECHNOLOGY ———` + colored headline on solid black)
         Composites via FFmpeg `overlay=0:0` with `-c:a copy` so the moving video stays 100% smooth.
         """
+        import gc as _gc
         import subprocess as _sp
         import tempfile as _tf
+        import threading as _th
+
+        global _VIDEO_FFMPEG_LOCK
+        if "_VIDEO_FFMPEG_LOCK" not in globals():
+            _VIDEO_FFMPEG_LOCK = _th.Lock()
 
         if len(frames_rgb) < 2:
             return False, [], None
@@ -1719,9 +1725,21 @@ class CarouselBrandSwapper:
         except Exception:
             vcodec_args = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "23"]
         try:
+            del diffs, avg_diff_map
+            _gc.collect()
+        except Exception:
+            pass
+
+        is_cloud_low_mem = bool(
+            os.getenv("RENDER")
+            or os.getenv("RENDER_SERVICE_ID")
+            or os.getenv("LOW_MEMORY_MODE", "").lower() in ("1", "true")
+        )
+        ff_threads = "2" if is_cloud_low_mem else "0"
+        try:
             cmd = [
                 "ffmpeg", "-y",
-                "-threads", "0",
+                "-threads", ff_threads,
                 "-i", str(src_path),
                 "-i", str(tmp_png),
                 "-filter_complex", "[0:v][1:v]overlay=0:0:format=auto[v]",
@@ -1733,7 +1751,8 @@ class CarouselBrandSwapper:
                 "-movflags", "+faststart",
                 str(out_path),
             ]
-            res = _sp.run(cmd, stdout=_sp.PIPE, stderr=_sp.PIPE, timeout=120)
+            with _VIDEO_FFMPEG_LOCK:
+                res = _sp.run(cmd, stdout=_sp.PIPE, stderr=_sp.PIPE, timeout=180)
             if res.returncode != 0 or not out_path.exists():
                 logger.warning(f"FFmpeg static video overlay failed: {res.stderr.decode('utf-8', 'ignore')[-300:]}")
                 return False, [], None

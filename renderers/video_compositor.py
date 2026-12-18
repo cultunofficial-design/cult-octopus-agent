@@ -104,9 +104,22 @@ def get_best_vcodec_args() -> List[str]:
     except Exception as e:
         logger.debug(f"QSV probe error: {e}")
 
-    # 3. CPU Fallback
-    logger.info("VideoCompositor: Hardware acceleration not found, using CPU libx264")
-    _DETECTED_VCODEC_ARGS = ["-c:v", "libx264", "-preset", "fast", "-crf", "19", "-maxrate", "5000k", "-bufsize", "10000k"]
+    # 3. CPU Fallback (low-memory safe profile on 512 MB Render containers)
+    is_low_mem = bool(
+        os.getenv("RENDER")
+        or os.getenv("RENDER_SERVICE_ID")
+        or os.getenv("LOW_MEMORY_MODE", "").lower() in ("1", "true")
+    )
+    if is_low_mem:
+        logger.info("VideoCompositor: Cloud low-memory CPU libx264 profile activated (threads=2, rc-lookahead=10)")
+        _DETECTED_VCODEC_ARGS = [
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+            "-maxrate", "4200k", "-bufsize", "4200k",
+            "-x264-params", "rc-lookahead=10:sync-lookahead=0:threads=2",
+        ]
+    else:
+        logger.info("VideoCompositor: Hardware acceleration not found, using CPU libx264")
+        _DETECTED_VCODEC_ARGS = ["-c:v", "libx264", "-preset", "fast", "-crf", "19", "-maxrate", "5000k", "-bufsize", "10000k"]
     return list(_DETECTED_VCODEC_ARGS)
 
 
