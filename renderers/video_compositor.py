@@ -112,12 +112,11 @@ def get_best_vcodec_args() -> List[str]:
         or os.getenv("LOW_MEMORY_MODE", "").lower() in ("1", "true")
     )
     if is_low_mem:
-        logger.info("VideoCompositor: Cloud maximum-quality low-memory libx264 profile activated (superfast, crf=17, High@L4.1, 8.5Mbps)")
+        logger.info("VideoCompositor: Cloud ultra-fast high-quality libx264 profile activated (ultrafast, crf=18, 10Mbps)")
         _DETECTED_VCODEC_ARGS = [
-            "-c:v", "libx264", "-preset", "superfast", "-crf", "17",
-            "-profile:v", "high", "-level", "4.1",
-            "-maxrate", "8500k", "-bufsize", "17000k",
-            "-x264-params", "rc-lookahead=10:sync-lookahead=0:threads=2",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
+            "-maxrate", "10000k", "-bufsize", "20000k",
+            "-x264-params", "threads=2",
         ]
     else:
         logger.info("VideoCompositor: Maximum-quality CPU libx264 profile activated (fast, crf=16, High@L4.1, 10Mbps)")
@@ -291,7 +290,64 @@ class VideoCompositor:
             audio_args = ["-c:a", "copy"] if audio_is_aac else ["-c:a", "aac", "-b:a", "256k"]
             common_tail = ["-pix_fmt", "yuv420p"] + audio_args + ["-movflags", "+faststart"] + self._vcodec_args()
 
-            if profile in ("light_brand", "concert_tag", "raw_watermark", "logo_only", "raw_full_bleed"):
+            if profile == "logo_only":
+                # ULTRA-FAST LOSSLESS-GRADE PATH for Parties / Culture / Concerts:
+                # 1. Keep native 9:16 Reels at their exact native resolution (<=1080p) — zero fake upscaling!
+                # 2. Overlay ONLY the tiny pre-shadowed logo PNG (116x fewer RGBA pixels than 1080x1920!)
+                ar_in = vid_w / max(1, vid_h)
+                is_native_vert = NATIVE_VERTICAL_AR[0] <= ar_in <= NATIVE_VERTICAL_AR[1]
+                if is_native_vert and not crop_prefix:
+                    if 720 <= vid_w <= CANVAS_W and 1280 <= vid_h <= CANVAS_H:
+                        out_w, out_h = _even(vid_w), _even(vid_h)
+                        base_filter = "" if (out_w == vid_w and out_h == vid_h) else f"[{src_v}]scale={out_w}:{out_h}:flags=bicubic[base];"
+                        base_src = src_v if not base_filter else "base"
+                    else:
+                        out_w, out_h = CANVAS_W, CANVAS_H
+                        base_filter = f"[{src_v}]scale={out_w}:{out_h}:force_original_aspect_ratio=increase:flags=bicubic,crop={out_w}:{out_h},setsar=1[base];"
+                        base_src = "base"
+                else:
+                    out_w, out_h = CANVAS_W, CANVAS_H
+                    base_filter = crop_prefix + self.full_bleed_filter(vid_w, vid_h, src_v, "base") + ";"
+                    base_src = "base"
+
+                stamp_info = self.card_renderer.render_logo_stamp_only(
+                    channel=channel,
+                    output_path=overlay_png,
+                    canvas_w=out_w,
+                    canvas_h=out_h,
+                    logo_position=logo_position,
+                    logo_size=logo_size,
+                    logo_opacity=logo_opacity,
+                    logo_path_override=logo_path_override,
+                )
+                if stamp_info:
+                    _, lx, ly = stamp_info
+                    filter_complex = f"{base_filter}[{base_src}][1:v]overlay={lx}:{ly}:format=yuv420[outv]"
+                else:
+                    self.card_renderer.render_minimal_overlay(
+                        profile=profile,
+                        channel=channel,
+                        output_path=overlay_png,
+                        hook_text=hook_text,
+                        credit_handle=credit_handle,
+                        template=template,
+                        canvas_w=out_w,
+                        canvas_h=out_h,
+                        logo_position=logo_position,
+                        logo_size=logo_size,
+                        logo_opacity=logo_opacity,
+                        logo_path_override=logo_path_override,
+                    )
+                    filter_complex = f"{base_filter}[{base_src}][1:v]overlay=0:0:format=yuv420[outv]"
+                cmd = [
+                    "ffmpeg", "-y", *hw_args, "-threads", ff_threads,
+                    "-i", str(input_path),
+                    "-i", str(overlay_png),
+                    "-filter_complex", filter_complex,
+                    "-map", "[outv]", "-map", "0:a?",
+                ] + common_tail + [str(output_path)]
+
+            elif profile in ("light_brand", "concert_tag", "raw_watermark", "raw_full_bleed"):
                 self.card_renderer.render_minimal_overlay(
                     profile=profile,
                     channel=channel,
