@@ -995,8 +995,33 @@ def save_niche_logo_bytes(niche_id: str, image_bytes: bytes) -> str:
     clean_nid = _re.sub(r"[^a-zA-Z0-9_-]", "", str(niche_id or "clubbing")) or "clubbing"
     with _PILImage.open(_io.BytesIO(image_bytes)) as im:
         rgba = im.convert("RGBA")
-        if max(rgba.size) > 512:
-            rgba.thumbnail((512, 512), _PILImage.Resampling.LANCZOS)
+        # If uploaded logo is opaque on a solid black backdrop (like a JPEG logo),
+        # cleanly key out pure black & tightly crop so it composites without a black box!
+        import numpy as _np
+        arr = _np.array(rgba)
+        alpha_min = int(arr[:, :, 3].min())
+        corners = _np.concatenate([
+            arr[:12, :12, :3].reshape(-1, 3),
+            arr[:12, -12:, :3].reshape(-1, 3),
+            arr[-12:, :12, :3].reshape(-1, 3),
+            arr[-12:, -12:, :3].reshape(-1, 3),
+        ], axis=0)
+        if alpha_min >= 250 and float(corners.mean()) < 18.0:
+            max_ch = arr[:, :, :3].max(axis=2).astype(_np.float32)
+            # Smooth anti-aliased alpha ramp: <=16 -> transparent, >=64 -> fully opaque
+            new_a = _np.clip((max_ch - 16.0) / 48.0 * 255.0, 0, 255).astype(_np.uint8)
+            arr[:, :, 3] = new_a
+            rgba = _PILImage.fromarray(arr, mode="RGBA")
+            bbox = rgba.getbbox()
+            if bbox:
+                pad = 6
+                x0 = max(0, bbox[0] - pad)
+                y0 = max(0, bbox[1] - pad)
+                x1 = min(rgba.width, bbox[2] + pad)
+                y1 = min(rgba.height, bbox[3] + pad)
+                rgba = rgba.crop((x0, y0, x1, y1))
+        if max(rgba.size) > 640:
+            rgba.thumbnail((640, 640), _PILImage.Resampling.LANCZOS)
         buf = _io.BytesIO()
         rgba.save(buf, format="PNG")
         png_bytes = buf.getvalue()

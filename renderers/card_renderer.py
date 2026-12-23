@@ -999,10 +999,11 @@ class CardRenderer:
             if not logo_path:
                 logo_path = self._find_logo_path(channel)
             if not logo_path:
-                # Fallback to niche-uploaded logo or Cult flagship logo so EVERY attached account gets our logo
+                # Fallback to niche-uploaded logo or Cult flagship wordmark so EVERY attached account gets our logo
                 niche_slug = (getattr(channel, "niche", "") or "").strip().lower().replace(" ", "_")
                 for fallback_cand in (
                     self.assets_dir / "logos" / f"niche_{niche_slug}.png",
+                    self.assets_dir / "logos" / "logo_cult_wordmark.png",
                     self.assets_dir / "logos" / "niche_clubbing.png",
                     self.assets_dir / "logos" / "logo_cult_badge.png",
                     self.assets_dir / "logo_cult_badge.png",
@@ -1013,7 +1014,8 @@ class CardRenderer:
                         break
 
             size_map = {"small": 88, "medium": 128, "large": 172}
-            max_px = size_map.get(str(logo_size or "medium").strip().lower(), 128)
+            wide_size_map = {"small": 165, "medium": 235, "large": 310}
+            size_key = str(logo_size or "medium").strip().lower()
             opacity = max(0.35, min(1.0, float(logo_opacity if logo_opacity is not None else 0.88)))
             pos = str(logo_position or "top_right").strip().lower()
 
@@ -1021,7 +1023,15 @@ class CardRenderer:
             if logo_path and logo_path.exists():
                 try:
                     logo_img = Image.open(logo_path).convert("RGBA")
-                    logo_img.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+                    raw_w, raw_h = logo_img.size
+                    is_wide_wordmark = (raw_w / max(1.0, float(raw_h))) >= 1.65
+                    if is_wide_wordmark:
+                        max_w = wide_size_map.get(size_key, 235)
+                        max_h = max(72, int(round(max_w * 0.55)))
+                        logo_img.thumbnail((max_w, max_h), Image.Resampling.LANCZOS)
+                    else:
+                        max_px = size_map.get(size_key, 128)
+                        logo_img.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
                     lw, lh = logo_img.size
 
                     # Compute exact Instagram 9:16 UI-safe coordinates
