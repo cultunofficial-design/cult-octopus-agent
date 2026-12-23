@@ -42,14 +42,21 @@ class UniversalContentHarvester:
         parsed = urlparse(clean_url)
         domain = parsed.netloc.lower()
 
-        if any(short in domain for short in shortlink_domains) or "/t/" in parsed.path:
+        if any(short in domain for short in shortlink_domains) or "/t/" in parsed.path or "/share/" in parsed.path:
             try:
                 res = requests.head(clean_url, headers={"User-Agent": "Mozilla/5.0"}, allow_redirects=True, timeout=8)
-                if res.url and res.url != clean_url:
+                if res.url and res.url != clean_url and "/share/" not in urlparse(res.url).path:
                     logger.info(f"Unrolled shortlink {clean_url} -> {res.url}")
                     return res.url
             except Exception as e:
-                logger.debug(f"Shortlink unroll error for {clean_url}: {e}")
+                logger.debug(f"Shortlink HEAD unroll error for {clean_url}: {e}")
+            try:
+                with requests.get(clean_url, headers={"User-Agent": "Mozilla/5.0"}, allow_redirects=True, stream=True, timeout=10) as res_get:
+                    if res_get.url and res_get.url != clean_url:
+                        logger.info(f"Unrolled share link {clean_url} -> {res_get.url}")
+                        return res_get.url
+            except Exception as e:
+                logger.debug(f"Shortlink GET unroll error for {clean_url}: {e}")
         return clean_url
 
     @classmethod

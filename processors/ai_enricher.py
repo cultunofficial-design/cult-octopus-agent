@@ -219,8 +219,30 @@ class AIEnricher:
         """
         import hashlib
 
+        nid = str(niche_id or "").strip().lower()
         text = f"{headline} {caption}".lower()
-        if any(k in text for k in ("gpt", "openai", "claude", "gemini", "llm", "model", "chatgpt")):
+        if nid in ("clubbing", "clubbing_branded", "parties", "party", "nightlife", "culture", "party_culture"):
+            prompts = [
+                "Rate this night out of 10 👇🔥",
+                "Tag the friend you'd bring to this night 👇⚡",
+                "Would you rather be front row or backstage for this vibe?",
+                "Drop a 🔥 if your weekend needs this exact energy",
+            ]
+        elif nid in ("concerts", "concert", "concert_tag", "live_music"):
+            prompts = [
+                "Who else still gets chills watching live crowds like this? 🔥",
+                "Drop the artist you NEED to see live this year 👇🎤",
+                "Rate this live crowd energy out of 10 ⚡",
+                "Tag who you'd stand front row with for this set 👇🔥",
+            ]
+        elif nid in ("girls_dance", "dance", "girls"):
+            prompts = [
+                "Smoothness level out of 10? 👇🔥",
+                "How many times did you replay this? 👀",
+                "Tag someone who needs to try this trend 👇✨",
+                "Cleanest moves on your feed today — agree or disagree?",
+            ]
+        elif any(k in text for k in ("gpt", "openai", "claude", "gemini", "llm", "model", "chatgpt")):
             prompts = [
                 "Would you actually switch your daily AI workflow to this, or wait for real benchmarks?",
                 "Be honest — is this a genuine leap or just incremental hype?",

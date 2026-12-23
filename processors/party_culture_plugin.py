@@ -252,7 +252,11 @@ class PartyCultureNichePlugin(NichePluginBase):
 
         credit = ""
         src_clean = str(source_username or "").strip().lstrip("@")
-        if src_clean and src_clean.lower() not in ("source", "custom", "direct"):
+        if src_clean and not re.fullmatch(r"[A-Za-z0-9._]{2,30}", src_clean):
+            # Ignore display names containing spaces/emojis unless a clean handle is embedded
+            m_handle = re.search(r"(?:by\s+|@)([A-Za-z0-9._]{2,30})", src_clean, re.IGNORECASE)
+            src_clean = m_handle.group(1) if m_handle else ""
+        if src_clean and src_clean.lower() not in ("source", "custom", "direct", "cached_source", "telegram_user"):
             credit = f"\n\nvia @{src_clean}"
 
         return f"{opener}\n\n{cleaned}\n\n{cta_line}{credit}\n\n{' '.join(tags)}"
