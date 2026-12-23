@@ -475,12 +475,24 @@ def get_niche_run_status(niche_id: str):
 @app.post("/api/niches/{niche_id}/accounts/bulk")
 def bulk_add_niche_accounts(niche_id: str, req: BulkNicheAccountsRequest):
     count = bulk_add_accounts_to_niche(niche_id, req.accounts)
-    try:
-        swarm_coordinator.refresh_agents()
-        get_peak_scheduler().ensure_niche_armed(niche_id, trigger_immediate_harvest=False)
-    except Exception as e:
-        logger.warning(f"Auto-arm on bulk accounts skipped: {e}")
-    return {"status": "success", "count": count, "message": f"Added {count} account(s) to niche {niche_id}"}
+    live_count = sum(
+        1 for a in (req.accounts or [])
+        if str(a.get("ig_user_id") or "").strip() and len(str(a.get("access_token") or "").strip()) >= 20
+    )
+    cache_invalidate("api:niches:", "api:accounts:", "api:dashboard:")
+    def _arm_bulk_acc_bg(nid: str):
+        try:
+            swarm_coordinator.refresh_agents()
+            get_peak_scheduler().ensure_niche_armed(nid, trigger_immediate_harvest=False)
+        except Exception as e:
+            logger.warning(f"Auto-arm on bulk accounts skipped: {e}")
+    threading.Thread(target=_arm_bulk_acc_bg, args=(niche_id,), daemon=True).start()
+    return {
+        "status": "success",
+        "count": count,
+        "live_count": live_count,
+        "message": f"Connected {count} page(s) to niche {niche_id}" + (f" ({live_count} with live Meta credentials)" if live_count else ""),
+    }
 
 @app.post("/api/niches/{niche_id}/sources/bulk")
 def bulk_add_niche_sources(niche_id: str, req: BulkNicheSourcesRequest):

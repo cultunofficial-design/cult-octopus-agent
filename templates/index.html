@@ -3103,38 +3103,65 @@
     </div>
   </div>
 
-  <!-- Add Account Modal -->
+  <!-- Add Account Modal (Niche-Adaptive: Parties / Concerts / Girls & Dance / Tech & AI) -->
   <div id="addAccountModal" class="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 hidden z-50">
-    <div class="bg-white border border-[#E8DCD1] rounded-lg max-w-md w-full p-6 relative shadow-2xl space-y-4">
+    <div class="bg-white border border-[#E8DCD1] rounded-xl max-w-md w-full p-5 sm:p-6 relative shadow-2xl space-y-3.5 max-h-[92vh] overflow-y-auto custom-scroll">
       <div class="flex justify-between items-center border-b border-[#E8DCD1] pb-3">
-        <h3 class="text-base font-bold text-[#1C1917] flex items-center gap-2">
-          <span>🐙</span> Connect Instagram Page
-        </h3>
+        <div>
+          <h3 class="text-base font-bold text-[#1C1917] flex items-center gap-2">
+            <span id="modalAccTitleIcon">🐙</span> <span id="modalAccTitleText">Connect Instagram Page</span>
+          </h3>
+          <p id="modalAccSubtitle" class="text-[11px] text-[#78716C] mt-0.5">Connect a receiving Instagram account to this niche pod.</p>
+        </div>
         <button onclick="closeAddAccountModal()" class="text-[#78716C] hover:text-[#1C1917] text-xl font-bold">&times;</button>
       </div>
       <div class="space-y-3 text-xs">
-        <div class="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800 flex items-start gap-2">
+        <div id="modalAccBanner" class="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800 flex items-start gap-2">
           <span class="shrink-0 mt-0.5">⚡</span>
-          <span><strong>Auto-Pilot Connect:</strong> Paste your Instagram handle + Meta IG User ID &amp; Access Token — per-page branding and 12/day (6 Reels + 6 Posts) scheduling arm automatically.</span>
+          <span id="modalAccBannerText"><strong>Auto-Pilot Connect:</strong> Paste your Meta Access Token &amp; click <strong>Auto-Fill</strong> — or enter your handle + Meta IG User ID manually.</span>
         </div>
+
+        <!-- Niche Category First so the entire modal adapts cleanly to the chosen niche -->
         <div>
-          <label class="block text-[#78716C] font-semibold mb-1">Instagram Handle (Top Overlay)</label>
-          <input id="modalAccHandle" type="text" oninput="autoFillAccountFieldsFromHandle()" placeholder="@nova.signal" class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-2 text-[#1C1917]">
+          <label class="block text-[#78716C] font-semibold mb-1">Niche Category</label>
+          <select id="modalAccNicheSelect" onchange="toggleCustomNicheInput(); syncModalNicheMode();" class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-2 text-[#1C1917] font-semibold">
+            <option value="clubbing">🪩 Parties (clubbing)</option>
+            <option value="concerts">🎤 Concerts &amp; Music (concerts)</option>
+            <option value="girls_dance">💃 Girls &amp; Dance (girls_dance)</option>
+            <option value="ai_tech">💡 Tech &amp; AI (ai_tech)</option>
+            <option value="custom">➕ Custom / Other Niche</option>
+          </select>
+          <input id="modalAccCustomNiche" type="text" placeholder="Enter custom niche name..." class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-2 text-[#1C1917] mt-2 hidden">
         </div>
-        <div class="grid grid-cols-2 gap-2.5">
-          <div>
-            <label class="block text-[#78716C] font-semibold mb-1">Display Name</label>
-            <input id="modalAccName" type="text" oninput="syncModalBrandPreview(true)" placeholder="Nova Signal" class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-2 text-[#1C1917]">
+
+        <!-- Niche-Adaptive Live Format Preview -->
+        <!-- 1. Party / Culture / Concerts Logo-Only Preview -->
+        <div id="modalPreviewLogoOnly" class="hidden rounded-lg bg-[#0D0D12] border border-[#27272A] px-3.5 py-3 text-white space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[9px] uppercase tracking-widest text-neutral-400 font-bold">Clean 9:16 Logo Watermark Format</span>
+            <span id="modalPreviewLogoPosPill" class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#CCFF00]/15 text-[#CCFF00] border border-[#CCFF00]/30">TOP RIGHT</span>
           </div>
-          <div>
-            <label class="block text-[#78716C] font-semibold mb-1">Below-Video Brand Line</label>
-            <input id="modalAccMiddleBrand" type="text" oninput="this.dataset.touched='1'; syncModalBrandPreview(false)" placeholder="NOVA SIGNAL" class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-2 font-bold uppercase tracking-wide text-[#1C1917]">
+          <div class="flex items-center justify-between gap-3 bg-white/5 border border-white/10 rounded-md px-3 py-2">
+            <div class="min-w-0">
+              <div id="modalPreviewPartyHandle" class="text-xs font-bold text-white truncate">@clubbingcult</div>
+              <div class="text-[10px] text-neutral-400">Full-screen 9:16 video · Original audio · Zero text bars</div>
+            </div>
+            <img id="modalPreviewNicheLogoImg" src="/api/niches/clubbing/logo" alt="Niche Logo" class="h-6 max-w-[78px] object-contain shrink-0" onerror="this.style.display='none'">
           </div>
         </div>
-        <input id="modalAccId" type="hidden">
-        <!-- Live Reel Branding Preview Strip -->
-        <div class="rounded-lg bg-[#0A0A0A] border border-[#262626] px-3 py-2.5 text-center space-y-1.5">
-          <div class="text-[9px] uppercase tracking-widest text-neutral-500 font-semibold">Live Per-Page Reel Template Preview</div>
+
+        <!-- 2. Girls & Dance 100% Raw Passthrough Preview -->
+        <div id="modalPreviewRaw" class="hidden rounded-lg bg-[#141218] border border-pink-500/30 px-3.5 py-3 text-white space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[9px] uppercase tracking-widest text-pink-300 font-bold">100% Raw Passthrough Format</span>
+            <span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-pink-500/20 text-pink-200 border border-pink-400/30">ZERO OVERLAYS</span>
+          </div>
+          <div class="text-[11px] text-neutral-300">Publishes original 9:16 video cleanly to <strong id="modalPreviewRawHandle" class="text-white">@dance.page</strong> with zero logo, zero text bars, and original audio.</div>
+        </div>
+
+        <!-- 3. Tech & AI Informative Cult Template Preview (ONLY shown for Tech & AI / headline niches) -->
+        <div id="modalPreviewTechAI" class="rounded-lg bg-[#0A0A0A] border border-[#262626] px-3 py-2.5 text-center space-y-1.5">
+          <div class="text-[9px] uppercase tracking-widest text-neutral-500 font-semibold">Live Per-Page Informative Reel Preview</div>
           <div id="modalPreviewTopHandle" class="text-[12px] font-bold text-white">@yourbrand.ai</div>
           <div class="text-[10px] font-bold text-neutral-400">[ <span class="text-[#CCFF00]">Bold Headline</span> + Clean Middle Video ]</div>
           <div class="flex items-center justify-center gap-2 pt-0.5">
@@ -3143,38 +3170,56 @@
             <span class="h-[1px] flex-1 bg-[#CCFF00]/80 max-w-[70px]"></span>
           </div>
         </div>
+
+        <!-- Page Access Token (with 1-Click Auto-Fill from System User / Page Token!) -->
         <div>
-          <label class="block text-[#78716C] font-semibold mb-1">Niche Category</label>
-          <select id="modalAccNicheSelect" onchange="toggleCustomNicheInput()" class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-2 text-[#1C1917] font-semibold">
-            <option value="girls_dance">💃 Dance & Choreography (girls_dance)</option>
-            <option value="ai_tech" selected>💡 Informative AI & Tech (ai_tech)</option>
-            <option value="clubbing">🎉 Clubbing & Party (clubbing)</option>
-            <option value="memes">🔥 Daily Memes (memes)</option>
-            <option value="concerts">🎸 Concerts & Live Music (concerts)</option>
-            <option value="ai_content">🤖 AI Showcase (ai_content)</option>
-            <option value="custom">➕ Custom / Other Niche</option>
-          </select>
-          <input id="modalAccCustomNiche" type="text" placeholder="Enter custom niche name..." class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-2 text-[#1C1917] mt-2 hidden">
-        </div>
-        <div>
-          <label class="block text-[#78716C] font-semibold mb-1">Meta Graph IG User ID</label>
-          <input id="modalAccIgId" type="text" placeholder="17841400000000000" class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-2 font-mono text-[#1C1917]">
-        </div>
-        <div>
-          <div class="flex justify-between items-center mb-1">
-            <label class="block text-[#78716C] font-semibold">Page Access Token</label>
-            <button type="button" onclick="testModalAccountToken()" class="text-[10px] text-[#C86237] hover:underline font-bold">🔍 Test Token Health</button>
+          <div class="flex justify-between items-center mb-1 gap-2">
+            <label class="block text-[#78716C] font-semibold">Meta Graph Access Token</label>
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="autoFillModalFromMetaToken()" class="text-[10px] text-emerald-700 hover:underline font-bold cursor-pointer">⚡ Auto-Fill from Token</button>
+              <span class="text-[#D6CEBF]">|</span>
+              <button type="button" onclick="testModalAccountToken()" class="text-[10px] text-[#C86237] hover:underline font-bold cursor-pointer">🔍 Test Token</button>
+            </div>
           </div>
-          <input id="modalAccToken" type="password" placeholder="EAAB..." class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-2 font-mono text-[#1C1917]">
+          <input id="modalAccToken" type="password" placeholder="EAA... (System User or Page Access Token)" class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-2 font-mono text-[#1C1917]">
           <div id="modalTokenFeedback" class="text-[10px] mt-1 hidden font-semibold"></div>
+          <!-- Auto-detected pages picker when a System User token has multiple IG accounts -->
+          <div id="modalDetectedPagesBox" class="hidden mt-2 p-2 rounded-md bg-emerald-50/70 border border-emerald-200 space-y-1.5">
+            <div class="text-[10px] font-bold text-emerald-900">Select an Instagram page detected on this token:</div>
+            <div id="modalDetectedPagesList" class="space-y-1 max-h-32 overflow-y-auto"></div>
+          </div>
         </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label id="modalAccHandleLabel" class="block text-[#78716C] font-semibold mb-1">Instagram Handle</label>
+            <input id="modalAccHandle" type="text" oninput="autoFillAccountFieldsFromHandle()" placeholder="@clubbingcult" class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-2 text-[#1C1917]">
+          </div>
+          <div>
+            <label class="block text-[#78716C] font-semibold mb-1">Meta Graph IG User ID</label>
+            <input id="modalAccIgId" type="text" placeholder="17841400000000000" class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-2 font-mono text-[#1C1917]">
+          </div>
+        </div>
+
+        <div id="modalIdentityGrid" class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-[#78716C] font-semibold mb-1">Display Name</label>
+            <input id="modalAccName" type="text" oninput="syncModalBrandPreview(true)" placeholder="CULT" class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-2 text-[#1C1917]">
+          </div>
+          <div id="modalMiddleBrandWrap">
+            <label class="block text-[#78716C] font-semibold mb-1">Below-Video Brand Line</label>
+            <input id="modalAccMiddleBrand" type="text" oninput="this.dataset.touched='1'; syncModalBrandPreview(false)" placeholder="NOVA SIGNAL" class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-2 font-bold uppercase tracking-wide text-[#1C1917]">
+          </div>
+        </div>
+        <input id="modalAccId" type="hidden">
+
         <div>
-          <label class="block text-[#78716C] font-semibold mb-1">Profile Logo / Picture URL (Optional)</label>
-          <input id="modalAccLogo" type="text" placeholder="https://... or /assets/logos/... (Auto-fetched via Meta Graph API)" class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-2 text-[#1C1917]">
+          <label class="block text-[#78716C] font-semibold mb-1">Profile Picture URL (Optional)</label>
+          <input id="modalAccLogo" type="text" placeholder="Auto-fetched via Meta Graph API" class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-2 text-[#1C1917]">
         </div>
       </div>
       <button onclick="submitNewAccount()" class="w-full py-2.5 orange-gradient-btn text-white font-bold text-xs rounded-md shadow-md mt-2">
-        Save & Connect Page
+        Save &amp; Connect Page
       </button>
     </div>
   </div>
@@ -3374,26 +3419,70 @@
     </div>
   </div>
 
-  <!-- Bulk Add Accounts Modal -->
+  <!-- Bulk Add Accounts Modal (Niche-Adaptive + 1-Click Meta Business Manager Multi-Page Import) -->
   <div id="bulkAddAccountsModal" class="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 hidden z-50">
-    <div class="bg-white border border-[#E8DCD1] rounded-lg max-w-lg w-full p-6 relative shadow-2xl space-y-4">
+    <div class="bg-white border border-[#E8DCD1] rounded-xl max-w-lg w-full p-5 sm:p-6 relative shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto custom-scroll">
       <div class="flex justify-between items-center border-b border-[#E8DCD1] pb-3">
         <div>
           <h3 class="text-base font-bold text-[#1C1917] flex items-center gap-2">
-            <span>👥</span> Bulk Connect Pages to Niche
+            <span>👥</span> Bulk Connect Pages to <span id="bulkAccPodName" class="text-[#C86237]">Niche</span>
           </h3>
-          <p class="text-xs text-[#78716C]">Connect 10, 20+ destination pages to <span id="bulkAccPodName" class="font-bold text-[#C86237]">Information</span></p>
+          <div class="flex items-center gap-2 mt-1 flex-wrap">
+            <span id="bulkAccModeBadge" class="text-[10px] font-bold px-2 py-0.5 rounded bg-[#FAF3EC] text-[#9E441B] border border-[#E0D3C4]">Clean 9:16 + Niche Logo</span>
+            <span class="text-[11px] text-[#78716C]">Connect 2 to 20+ receiving pages at once</span>
+          </div>
         </div>
         <button onclick="closeBulkAddAccountsModal()" class="text-[#78716C] hover:text-[#1C1917] text-xl font-bold">&times;</button>
       </div>
-      <div class="space-y-2 text-xs">
-        <label class="block text-[#78716C] font-semibold">Paste Instagram Handles (one per line):</label>
-        <textarea id="bulkAccountsTextarea" rows="6" placeholder="@info.daily&#10;@curious.minds&#10;@daily.knowledge&#10;@deep.facts&#10;@quick.intel" 
-          class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md p-3 font-mono text-xs text-[#1C1917] focus:outline-none focus:border-[#C86237]"></textarea>
-        <p class="text-[11px] text-[#78716C]">You can paste handles directly. Octopus will automatically configure them with unique brand initials and colors for this niche.</p>
+
+      <!-- Method 1: 1-Click Meta Business Manager System User Auto-Import -->
+      <div class="rounded-lg bg-emerald-50/70 border border-emerald-200 p-3 space-y-2.5 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <div class="font-bold text-emerald-900 flex items-center gap-1.5">
+            <span>⚡</span> 1-Click Meta Business Manager Import
+          </div>
+          <span class="text-[10px] font-semibold text-emerald-700">Auto-detects all assigned IG pages</span>
+        </div>
+        <div class="flex gap-2">
+          <input id="bulkMetaTokenInput" type="password" placeholder="Paste System User or Meta Access Token (EAA...)"
+            class="flex-1 min-w-0 bg-white border border-emerald-300 rounded-md px-2.5 py-1.5 font-mono text-[11px] text-[#1C1917] focus:outline-none focus:border-emerald-600">
+          <button type="button" onclick="fetchBulkPagesFromMetaToken()" id="bulkMetaFetchBtn"
+            class="px-3 py-1.5 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] whitespace-nowrap cursor-pointer">
+            🔍 Fetch Pages
+          </button>
+        </div>
+        <div id="bulkMetaStatus" class="text-[10px] hidden font-semibold"></div>
+        <div id="bulkMetaDiscoveredWrap" class="hidden space-y-2 pt-1">
+          <div id="bulkMetaDiscoveredList" class="space-y-1.5 max-h-40 overflow-y-auto pr-1"></div>
+          <button type="button" onclick="submitBulkMetaDiscoveredPages()" id="bulkMetaConnectBtn"
+            class="w-full py-2 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-sm cursor-pointer">
+            ✅ Connect Selected Meta Pages (Live Credentials)
+          </button>
+        </div>
       </div>
-      <button onclick="submitBulkAddAccounts()" class="w-full py-2.5 orange-gradient-btn text-white font-bold text-xs rounded-md shadow-md mt-2">
-        ⚡ Connect All Pages to Niche Pod
+
+      <div class="flex items-center gap-2 text-[10px] uppercase tracking-wider text-[#A8A29E] font-bold">
+        <span class="h-[1px] flex-1 bg-[#E8DCD1]"></span>
+        <span>OR MANUAL MULTI-PAGE PASTE</span>
+        <span class="h-[1px] flex-1 bg-[#E8DCD1]"></span>
+      </div>
+
+      <!-- Method 2: Manual Multi-Page Paste (supports @handle OR @handle | IG_USER_ID | ACCESS_TOKEN) -->
+      <div class="space-y-2.5 text-xs">
+        <div>
+          <label class="block text-[#78716C] font-semibold mb-1">Shared Meta Access Token (Optional — applies to lines without a token):</label>
+          <input id="bulkSharedTokenInput" type="password" placeholder="EAA... (optional: reuse 1 Business Manager token for all pasted pages)"
+            class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md px-3 py-1.5 font-mono text-[11px] text-[#1C1917] focus:outline-none focus:border-[#C86237]">
+        </div>
+        <div>
+          <label class="block text-[#78716C] font-semibold mb-1">Paste Pages — one per line (<code>@handle</code> or <code>@handle | IG_USER_ID</code> or <code>@handle | IG_USER_ID | TOKEN</code>):</label>
+          <textarea id="bulkAccountsTextarea" rows="5" placeholder="@clubbingcult | 17841469864212473&#10;@afterhours.cult | 17841400000000001&#10;@nightlife.drops | 17841400000000002"
+            class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded-md p-3 font-mono text-xs text-[#1C1917] focus:outline-none focus:border-[#C86237]"></textarea>
+          <p id="bulkAccHelperText" class="text-[11px] text-[#78716C] mt-1">Lines with IG User ID + Token go LIVE immediately; handle-only lines can have tokens attached later via 🔑.</p>
+        </div>
+      </div>
+      <button onclick="submitBulkAddAccounts()" id="bulkManualSubmitBtn" class="w-full py-2.5 orange-gradient-btn text-white font-bold text-xs rounded-md shadow-md">
+        ⚡ Connect Pasted Pages to Niche Pod
       </button>
     </div>
   </div>
@@ -5540,38 +5629,229 @@
       }
     }
 
+    let _bulkDiscoveredMetaPages = [];
+
+    function _getNicheProfileMeta(nicheId) {
+      const nid = String(nicheId || currentNicheId || "ai_tech").trim().toLowerCase();
+      if (["clubbing", "clubbing_branded", "parties", "party", "nightlife", "culture", "party_culture"].includes(nid)) {
+        return {
+          mode: "logo_only",
+          icon: "🪩",
+          label: "Parties",
+          badge: "Clean 9:16 + CULT Logo Watermark",
+          sampleHandle: "@clubbingcult",
+          sampleName: "CULT",
+          bulkPlaceholder: "@clubbingcult | 17841469864212473\n@afterhours.cult | 17841400000000001\n@nightlife.drops | 17841400000000002",
+          banner: "<strong>Parties &amp; Culture Connect:</strong> Full-screen 9:16 reels stamped cleanly with your niche <strong>CULT</strong> logo — paste your Meta Token &amp; click <strong>⚡ Auto-Fill</strong> or enter Handle + IG User ID.",
+        };
+      }
+      if (["concerts", "concert", "concert_tag", "live_music"].includes(nid)) {
+        return {
+          mode: "logo_only",
+          icon: "🎤",
+          label: "Concerts & Music",
+          badge: "Clean 9:16 + Niche Logo Watermark",
+          sampleHandle: "@concertscult",
+          sampleName: "Concerts Cult",
+          bulkPlaceholder: "@concertscult | 17841400000000001\n@livecrowd.drops | 17841400000000002",
+          banner: "<strong>Concerts &amp; Music Connect:</strong> Clean full-screen live concert reels with your saved niche logo watermark — paste your Meta Token &amp; click <strong>⚡ Auto-Fill</strong>.",
+        };
+      }
+      if (["girls_dance", "dance", "girls"].includes(nid)) {
+        return {
+          mode: "raw_passthrough",
+          icon: "💃",
+          label: "Girls & Dance",
+          badge: "100% Raw Passthrough (Zero Overlays)",
+          sampleHandle: "@dance.vibes",
+          sampleName: "Dance Vibes",
+          bulkPlaceholder: "@dance.vibes | 17841400000000001\n@choreo.daily | 17841400000000002",
+          banner: "<strong>100% Raw Passthrough Connect:</strong> Original full-screen dance videos with zero logo or text overlays — paste your Meta Token &amp; click <strong>⚡ Auto-Fill</strong>.",
+        };
+      }
+      return {
+        mode: "tech_informative",
+        icon: "💡",
+        label: "Tech & AI",
+        badge: "Informative Cult (Top @Handle + Headline + Brand Line)",
+        sampleHandle: "@nova.signal",
+        sampleName: "Nova Signal",
+        bulkPlaceholder: "@nova.signal | 17841400000000001\n@cult.ai.daily | 17841400000000002",
+        banner: "<strong>Informative Cult Connect:</strong> Per-page top <code>@handle</code>, headline, and below-video brand line arm automatically with your Meta IG User ID &amp; Access Token.",
+      };
+    }
+
     function openBulkAddAccountsModal() {
+      const meta = _getNicheProfileMeta(currentNicheId);
+      const podTitle = document.getElementById("podTitle")?.innerText?.trim() || meta.label;
+      const podNameEl = document.getElementById("bulkAccPodName");
+      const badgeEl = document.getElementById("bulkAccModeBadge");
+      const ta = document.getElementById("bulkAccountsTextarea");
+      if (podNameEl) podNameEl.innerText = podTitle;
+      if (badgeEl) badgeEl.innerText = meta.badge;
+      if (ta) {
+        ta.placeholder = meta.bulkPlaceholder;
+        ta.value = "";
+      }
+      const mt = document.getElementById("bulkMetaTokenInput");
+      const st = document.getElementById("bulkSharedTokenInput");
+      const stat = document.getElementById("bulkMetaStatus");
+      const wrap = document.getElementById("bulkMetaDiscoveredWrap");
+      if (mt) mt.value = "";
+      if (st) st.value = "";
+      if (stat) stat.classList.add("hidden");
+      if (wrap) wrap.classList.add("hidden");
+      _bulkDiscoveredMetaPages = [];
       document.getElementById("bulkAddAccountsModal").classList.remove("hidden");
     }
     function closeBulkAddAccountsModal() {
       document.getElementById("bulkAddAccountsModal").classList.add("hidden");
     }
 
+    async function fetchBulkPagesFromMetaToken() {
+      const token = (document.getElementById("bulkMetaTokenInput")?.value || "").trim();
+      const stat = document.getElementById("bulkMetaStatus");
+      const wrap = document.getElementById("bulkMetaDiscoveredWrap");
+      const list = document.getElementById("bulkMetaDiscoveredList");
+      const btn = document.getElementById("bulkMetaFetchBtn");
+      if (!token) {
+        alert("Paste your Meta Business Manager System User Token or User Access Token first.");
+        return;
+      }
+      if (btn) { btn.disabled = true; btn.innerText = "Fetching..."; }
+      if (stat) {
+        stat.className = "text-[10px] font-semibold text-emerald-800 block";
+        stat.innerText = "Querying Meta Graph API for all assigned Instagram accounts...";
+      }
+      try {
+        const res = await fetch("/api/meta/discover", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ access_token: token }),
+        });
+        const data = await res.json();
+        const items = data.discovered || [];
+        _bulkDiscoveredMetaPages = items;
+        if (!items.length) {
+          if (stat) {
+            stat.className = "text-[10px] font-bold text-amber-800 block";
+            stat.innerText = "⚠️ No Instagram Business accounts returned for this token. Verify accounts are assigned in Meta Business Manager.";
+          }
+          if (wrap) wrap.classList.add("hidden");
+          return;
+        }
+        if (stat) {
+          stat.className = "text-[10px] font-bold text-emerald-800 block";
+          stat.innerText = `✅ Found ${items.length} Instagram page(s) ready to connect with live credentials!`;
+        }
+        if (list) {
+          list.innerHTML = items.map((acc, idx) => `
+            <label class="flex items-center justify-between gap-2 bg-white border border-emerald-200 rounded-md px-2.5 py-1.5 cursor-pointer hover:bg-emerald-50/40">
+              <div class="flex items-center gap-2 min-w-0">
+                <input type="checkbox" class="bulk-meta-page-cb accent-emerald-700" value="${idx}" checked>
+                <div class="min-w-0">
+                  <div class="text-xs font-bold text-[#1C1917] truncate">${escapeHtml(acc.handle || '@' + acc.id)}</div>
+                  <div class="text-[10px] text-[#78716C] font-mono truncate">ID: ${escapeHtml(acc.ig_user_id || '')} · ${Number(acc.followers || 0).toLocaleString()} followers</div>
+                </div>
+              </div>
+              <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 shrink-0">● LIVE READY</span>
+            </label>
+          `).join("");
+        }
+        if (wrap) wrap.classList.remove("hidden");
+      } catch (e) {
+        if (stat) {
+          stat.className = "text-[10px] font-bold text-rose-700 block";
+          stat.innerText = "❌ Error discovering Meta pages: " + e.message;
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerText = "🔍 Fetch Pages"; }
+      }
+    }
+
+    async function submitBulkMetaDiscoveredPages() {
+      const checked = Array.from(document.querySelectorAll(".bulk-meta-page-cb:checked")).map(cb => Number(cb.value));
+      if (!checked.length) return alert("Select at least one Instagram page to connect.");
+      const accounts = checked.map(idx => {
+        const a = _bulkDiscoveredMetaPages[idx];
+        return {
+          id: a.id,
+          handle: a.handle,
+          display_name: a.display_name || a.handle.replace(/^@/, ""),
+          ig_user_id: a.ig_user_id,
+          access_token: a.access_token,
+          profile_pic_url: a.profile_pic_url || undefined,
+          niche_id: currentNicheId,
+        };
+      });
+      const btn = document.getElementById("bulkMetaConnectBtn");
+      if (btn) { btn.disabled = true; btn.innerText = `Connecting ${accounts.length} page(s)...`; }
+      try {
+        const res = await fetch(`/api/niches/${encodeURIComponent(currentNicheId)}/accounts/bulk`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ accounts }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        delete nicheClusterCache[currentNicheId];
+        closeBulkAddAccountsModal();
+        await selectNiche(currentNicheId, true);
+        await loadDashboard();
+        alert(`✅ ${data.message || `Connected ${accounts.length} live page(s)!`}`);
+      } catch (e) {
+        alert("❌ Bulk Meta connect failed: " + e.message);
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerText = "✅ Connect Selected Meta Pages (Live Credentials)"; }
+      }
+    }
+
     async function submitBulkAddAccounts() {
       const text = document.getElementById("bulkAccountsTextarea").value.trim();
-      if (!text) return;
+      if (!text) return alert("Paste at least one Instagram page (or use 1-Click Meta Import above).");
+      const sharedToken = (document.getElementById("bulkSharedTokenInput")?.value || "").trim();
       const lines = text.split("\n").map(l => l.trim()).filter(Boolean);
       const accounts = lines.map(line => {
-        const handle = line.startsWith("@") ? line : `@${line}`;
-        const slug = handle.replace("@", "").toLowerCase();
+        const parts = line.split(/[|,;\t]+/).map(p => p.trim()).filter(Boolean);
+        let rawHandle = parts[0] || "";
+        // Also support pasting full instagram.com/handle/ links
+        const mUrl = rawHandle.match(/instagram\.com\/([A-Za-z0-9._]+)/i);
+        if (mUrl && mUrl[1]) rawHandle = mUrl[1];
+        const handle = rawHandle.startsWith("@") ? rawHandle : `@${rawHandle}`;
+        const slug = handle.replace(/^@+/, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+        const ig_user_id = (parts[1] || "").trim();
+        const access_token = (parts[2] || sharedToken || "").trim();
         return {
+          id: slug,
           handle: handle,
-          display_name: slug.replace(".", " ").replace("_", " ").toUpperCase(),
-          niche_id: currentNicheId
+          display_name: handle.replace(/^@+/, "").replace(/[._-]+/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
+          ig_user_id: ig_user_id,
+          access_token: access_token,
+          niche_id: currentNicheId,
         };
       });
 
-      await fetch(`/api/niches/${currentNicheId}/accounts/bulk`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ accounts })
-      });
-
-      delete nicheClusterCache[currentNicheId];
-      closeBulkAddAccountsModal();
-      document.getElementById("bulkAccountsTextarea").value = "";
-      await selectNiche(currentNicheId, true);
-      await loadDashboard();
+      const btn = document.getElementById("bulkManualSubmitBtn");
+      if (btn) { btn.disabled = true; btn.innerText = `Connecting ${accounts.length} page(s)...`; }
+      try {
+        const res = await fetch(`/api/niches/${encodeURIComponent(currentNicheId)}/accounts/bulk`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ accounts }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        delete nicheClusterCache[currentNicheId];
+        closeBulkAddAccountsModal();
+        document.getElementById("bulkAccountsTextarea").value = "";
+        await selectNiche(currentNicheId, true);
+        await loadDashboard();
+        alert(`✅ ${data.message || `Connected ${accounts.length} page(s)!`}`);
+      } catch (e) {
+        alert("❌ Bulk connect failed: " + e.message);
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerText = "⚡ Connect Pasted Pages to Niche Pod"; }
+      }
     }
 
     function openBulkAddSourcesModal() {
@@ -7169,6 +7449,143 @@
       }
     }
 
+    let _modalDetectedPages = [];
+
+    function syncModalNicheMode() {
+      const sel = document.getElementById("modalAccNicheSelect");
+      const nid = (sel && sel.value) ? sel.value : (currentNicheId || "ai_tech");
+      const meta = _getNicheProfileMeta(nid);
+
+      const titleIcon = document.getElementById("modalAccTitleIcon");
+      const titleText = document.getElementById("modalAccTitleText");
+      const subText = document.getElementById("modalAccSubtitle");
+      const bannerText = document.getElementById("modalAccBannerText");
+      const handleLabel = document.getElementById("modalAccHandleLabel");
+      const handleEl = document.getElementById("modalAccHandle");
+      const nameEl = document.getElementById("modalAccName");
+      const midWrap = document.getElementById("modalMiddleBrandWrap");
+      const idGrid = document.getElementById("modalIdentityGrid");
+
+      const prevLogo = document.getElementById("modalPreviewLogoOnly");
+      const prevRaw = document.getElementById("modalPreviewRaw");
+      const prevTech = document.getElementById("modalPreviewTechAI");
+
+      if (titleIcon) titleIcon.innerText = meta.icon;
+      if (titleText) titleText.innerText = `Connect Instagram Page (${meta.label})`;
+      if (subText) subText.innerText = meta.badge;
+      if (bannerText) bannerText.innerHTML = meta.banner;
+      if (handleEl) handleEl.placeholder = meta.sampleHandle;
+      if (nameEl) nameEl.placeholder = meta.sampleName;
+
+      if (meta.mode === "logo_only") {
+        if (handleLabel) handleLabel.innerText = "Instagram Handle";
+        if (midWrap) midWrap.classList.add("hidden");
+        if (idGrid) { idGrid.classList.remove("grid-cols-2"); idGrid.classList.add("grid-cols-1"); }
+        if (prevLogo) prevLogo.classList.remove("hidden");
+        if (prevRaw) prevRaw.classList.add("hidden");
+        if (prevTech) prevTech.classList.add("hidden");
+        const logoImg = document.getElementById("modalPreviewNicheLogoImg");
+        if (logoImg) {
+          logoImg.style.display = "";
+          logoImg.src = `/api/niches/${encodeURIComponent(nid)}/logo?v=${Date.now()}`;
+        }
+        const posVal = (document.getElementById("podLogoPosition")?.value || "top_right").replace(/_/g, " ").toUpperCase();
+        const posPill = document.getElementById("modalPreviewLogoPosPill");
+        if (posPill) posPill.innerText = posVal;
+      } else if (meta.mode === "raw_passthrough") {
+        if (handleLabel) handleLabel.innerText = "Instagram Handle";
+        if (midWrap) midWrap.classList.add("hidden");
+        if (idGrid) { idGrid.classList.remove("grid-cols-2"); idGrid.classList.add("grid-cols-1"); }
+        if (prevLogo) prevLogo.classList.add("hidden");
+        if (prevRaw) prevRaw.classList.remove("hidden");
+        if (prevTech) prevTech.classList.add("hidden");
+      } else {
+        if (handleLabel) handleLabel.innerText = "Instagram Handle (Top Overlay)";
+        if (midWrap) midWrap.classList.remove("hidden");
+        if (idGrid) { idGrid.classList.remove("grid-cols-1"); idGrid.classList.add("grid-cols-2"); }
+        if (prevLogo) prevLogo.classList.add("hidden");
+        if (prevRaw) prevRaw.classList.add("hidden");
+        if (prevTech) prevTech.classList.remove("hidden");
+      }
+      syncModalBrandPreview(false);
+    }
+
+    function applyDetectedPageToModal(idx) {
+      const acc = _modalDetectedPages[idx];
+      if (!acc) return;
+      const handleEl = document.getElementById("modalAccHandle");
+      const nameEl = document.getElementById("modalAccName");
+      const igEl = document.getElementById("modalAccIgId");
+      const idEl = document.getElementById("modalAccId");
+      const logoEl = document.getElementById("modalAccLogo");
+      const midEl = document.getElementById("modalAccMiddleBrand");
+      const cleanH = acc.handle || (acc.id ? `@${acc.id}` : "");
+      if (handleEl) handleEl.value = cleanH;
+      if (igEl) igEl.value = acc.ig_user_id || "";
+      if (idEl) idEl.value = acc.id || cleanH.replace(/^@+/, "").toLowerCase().replace(/[^a-z0-9]+/g, "_");
+      if (nameEl) { nameEl.value = acc.display_name || cleanH.replace(/^@+/, ""); nameEl.dataset.touched = "1"; }
+      if (midEl) { midEl.value = (acc.display_name || cleanH.replace(/^@+/, "")).toUpperCase(); }
+      if (logoEl && acc.profile_pic_url) logoEl.value = acc.profile_pic_url;
+      syncModalBrandPreview(false);
+    }
+
+    async function autoFillModalFromMetaToken() {
+      const token = (document.getElementById("modalAccToken")?.value || "").trim();
+      const fb = document.getElementById("modalTokenFeedback");
+      const box = document.getElementById("modalDetectedPagesBox");
+      const list = document.getElementById("modalDetectedPagesList");
+      if (!token) {
+        alert("Paste your Meta System User or Page Access Token first.");
+        return;
+      }
+      if (fb) {
+        fb.className = "text-[10px] mt-1 text-[#78716C] block";
+        fb.innerText = "Discovering Instagram accounts from Meta Graph API...";
+      }
+      try {
+        const res = await fetch("/api/meta/discover", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ access_token: token }),
+        });
+        const data = await res.json();
+        const items = data.discovered || [];
+        _modalDetectedPages = items;
+        if (!items.length) {
+          if (fb) {
+            fb.className = "text-[10px] mt-1 text-amber-700 font-bold block";
+            fb.innerText = "⚠️ Token accepted, but 0 IG pages were returned. Enter IG User ID manually or assign the page in Business Manager.";
+          }
+          if (box) box.classList.add("hidden");
+          return;
+        }
+        applyDetectedPageToModal(0);
+        if (fb) {
+          fb.className = "text-[10px] mt-1 text-emerald-700 font-bold block";
+          fb.innerText = items.length === 1
+            ? `✅ Auto-filled ${items[0].handle} (IG User ID: ${items[0].ig_user_id}) — ready to Save!`
+            : `✅ Found ${items.length} IG pages! Auto-filled ${items[0].handle}; click any page below to switch.`;
+        }
+        if (items.length > 1 && box && list) {
+          list.innerHTML = items.map((acc, idx) => `
+            <button type="button" onclick="applyDetectedPageToModal(${idx})"
+              class="w-full text-left px-2 py-1.5 rounded bg-white border border-emerald-200 hover:bg-emerald-100/50 flex items-center justify-between gap-2 text-[11px] cursor-pointer">
+              <span class="font-bold text-[#1C1917] truncate">${escapeHtml(acc.handle)}</span>
+              <span class="font-mono text-[10px] text-[#78716C] shrink-0">${escapeHtml(acc.ig_user_id)}</span>
+            </button>
+          `).join("");
+          box.classList.remove("hidden");
+        } else if (box) {
+          box.classList.add("hidden");
+        }
+      } catch (e) {
+        if (fb) {
+          fb.className = "text-[10px] mt-1 text-rose-700 font-bold block";
+          fb.innerText = "❌ Network error discovering accounts.";
+        }
+      }
+    }
+
     async function openAddAccountModal() {
       await populateNicheDropdown();
       const sel = document.getElementById("modalAccNicheSelect");
@@ -7182,9 +7599,12 @@
           delete el.dataset.touched;
         }
       });
-      syncModalBrandPreview(false);
+      _modalDetectedPages = [];
       const fb = document.getElementById("modalTokenFeedback");
       if (fb) fb.classList.add("hidden");
+      const detBox = document.getElementById("modalDetectedPagesBox");
+      if (detBox) detBox.classList.add("hidden");
+      syncModalNicheMode();
       document.getElementById("addAccountModal").classList.remove("hidden");
     }
     function closeAddAccountModal() { document.getElementById("addAccountModal").classList.add("hidden"); }
@@ -7195,15 +7615,22 @@
       const midEl = document.getElementById("modalAccMiddleBrand");
       const topPrev = document.getElementById("modalPreviewTopHandle");
       const botPrev = document.getElementById("modalPreviewBelowBrand");
+      const partyPrev = document.getElementById("modalPreviewPartyHandle");
+      const rawPrev = document.getElementById("modalPreviewRawHandle");
+
+      const sel = document.getElementById("modalAccNicheSelect");
+      const meta = _getNicheProfileMeta(sel ? sel.value : currentNicheId);
 
       const rawHandle = (handleEl && handleEl.value.trim()) ? handleEl.value.trim() : "";
-      const cleanHandle = rawHandle ? ("@" + rawHandle.replace(/^@+/, "")) : "@yourbrand.ai";
+      const cleanHandle = rawHandle ? ("@" + rawHandle.replace(/^@+/, "")) : meta.sampleHandle;
       if (fromDisplayName && nameEl && midEl && !midEl.dataset.touched) {
         midEl.value = nameEl.value.trim().toUpperCase();
       }
       const brandLine = ((midEl && midEl.value.trim()) || (nameEl && nameEl.value.trim()) || cleanHandle.replace(/^@/, "").replace(/[._-]+/g, " ")).toUpperCase();
       if (topPrev) topPrev.innerText = cleanHandle;
       if (botPrev) botPrev.innerText = brandLine || "YOUR BRAND AI";
+      if (partyPrev) partyPrev.innerText = cleanHandle;
+      if (rawPrev) rawPrev.innerText = cleanHandle;
     }
 
     function autoFillAccountFieldsFromHandle() {
