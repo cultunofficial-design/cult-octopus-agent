@@ -897,7 +897,7 @@ class MetaReelsPublisher:
     def discover_instagram_accounts(cls, user_access_token: str, version: Optional[str] = None) -> List[Dict[str, Any]]:
         """
         Auto-discovers all connected Facebook Pages and linked Instagram Business/Creator
-        accounts from a single Meta User Access Token.
+        accounts from a Meta User Token OR Business Manager System User Token.
         """
         v = version or settings.META_GRAPH_VERSION
         url = f"https://graph.facebook.com/{v}/me/accounts"
@@ -906,7 +906,8 @@ class MetaReelsPublisher:
             "limit": 100,
             "access_token": user_access_token
         }
-        discovered = []
+        discovered: List[Dict[str, Any]] = []
+        seen_ids = set()
         try:
             res = requests.get(url, params=params, timeout=15)
             if res.status_code == 200:
@@ -915,7 +916,8 @@ class MetaReelsPublisher:
                     page_name = page.get("name")
                     page_token = page.get("access_token") or user_access_token
                     ig_acc = page.get("instagram_business_account")
-                    if ig_acc and ig_acc.get("id"):
+                    if ig_acc and ig_acc.get("id") and str(ig_acc["id"]) not in seen_ids:
+                        seen_ids.add(str(ig_acc["id"]))
                         username = ig_acc.get("username", "")
                         discovered.append({
                             "id": username.replace(".", "_") if username else f"ig_{ig_acc['id']}",
@@ -932,15 +934,53 @@ class MetaReelsPublisher:
                             "is_active": 1
                         })
             else:
-                logger.warning(f"Meta discovery error: {res.status_code} - {res.text[:200]}")
+                logger.warning(f"Meta discovery error (/me/accounts): {res.status_code} - {res.text[:200]}")
         except Exception as e:
-            logger.error(f"Failed to discover Instagram accounts: {e}")
+            logger.error(f"Failed to discover Instagram accounts via /me/accounts: {e}")
+
+        # System User Tokens (Meta Business Manager) expose assigned IG accounts via /me/assigned_instagram_accounts
+        try:
+            su_url = f"https://graph.facebook.com/{v}/me/assigned_instagram_accounts"
+            su_res = requests.get(
+                su_url,
+                params={
+                    "fields": "id,username,name,profile_picture_url,followers_count",
+                    "limit": 100,
+                    "access_token": user_access_token,
+                },
+                timeout=15,
+            )
+            if su_res.status_code == 200:
+                for ig_acc in (su_res.json().get("data") or []):
+                    ig_id = str(ig_acc.get("id") or "")
+                    if not ig_id or ig_id in seen_ids:
+                        continue
+                    seen_ids.add(ig_id)
+                    username = ig_acc.get("username", "")
+                    discovered.append({
+                        "id": username.replace(".", "_") if username else f"ig_{ig_id}",
+                        "handle": f"@{username}" if username else f"@ig_{ig_id}",
+                        "display_name": ig_acc.get("name") or username or f"IG {ig_id}",
+                        "niche": "Tech and Science",
+                        "ig_user_id": ig_id,
+                        "access_token": user_access_token,
+                        "avatar_initials": (username[:2] if username else "IG").upper(),
+                        "brand_color": "#f97316",
+                        "profile_pic_url": ig_acc.get("profile_picture_url", ""),
+                        "followers": ig_acc.get("followers_count", 0),
+                        "fb_page_name": "Meta Business Manager",
+                        "is_active": 1
+                    })
+        except Exception as e:
+            logger.debug(f"System user IG discovery skipped: {e}")
+
         return discovered
 
     @classmethod
     def test_token_validity(cls, access_token: str, version: Optional[str] = None) -> Dict[str, Any]:
         """
-        Tests whether an access token is valid and inspects its identity.
+        Tests whether an access token (User, Page, or Business Manager System User) is valid
+        and inspects its identity.
         """
         if not access_token:
             return {"valid": False, "error": "No token provided"}
@@ -957,6 +997,39 @@ class MetaReelsPublisher:
                         "name": me_data.get("name"),
                         "type": "PAGE_OR_USER_TOKEN",
                         "status": "ACTIVE"
+                    }
+                # Business Manager System User tokens often return 200 {} on /me; verify via assigned IG accounts / app
+                su_res = requests.get(
+                    f"https://graph.facebook.com/{v}/me/assigned_instagram_accounts",
+                    params={"fields": "id,username,name", "limit": 50, "access_token": access_token},
+                    timeout=10,
+                )
+                if su_res.status_code == 200:
+                    ig_list = su_res.json().get("data") or []
+                    if ig_list:
+                        first = ig_list[0]
+                        return {
+                            "valid": True,
+                            "id": first.get("id"),
+                            "name": f"@{first.get('username') or first.get('name')} (+{len(ig_list)-1} more)" if len(ig_list) > 1 else f"@{first.get('username') or first.get('name')}",
+                            "type": "SYSTEM_USER_TOKEN",
+                            "assigned_accounts": len(ig_list),
+                            "status": "ACTIVE",
+                        }
+                app_res = requests.get(
+                    f"https://graph.facebook.com/{v}/app",
+                    params={"fields": "id,name", "access_token": access_token},
+                    timeout=10,
+                )
+                if app_res.status_code == 200 and app_res.json().get("id"):
+                    app_data = app_res.json()
+                    return {
+                        "valid": True,
+                        "id": app_data.get("id"),
+                        "name": app_data.get("name"),
+                        "type": "SYSTEM_USER_TOKEN",
+                        "assigned_accounts": 0,
+                        "status": "ACTIVE",
                     }
                 return {
                     "valid": False,
