@@ -770,27 +770,44 @@ class OctopusTelegramBot:
         download_err_detail = None
         if source_url and source_url.strip():
             clean_url = source_url.strip()
-            # Unroll mobile /share/... links first (cloud-IP safe) so 3-Tier & Apify always see /reel/{sc}/ or /p/{sc}/
+            # Unroll mobile /share/... links first (cloud-IP safe) so all free tiers & fallback see /reel/{sc}/ or /p/{sc}/
             if "/share/" in clean_url or "instagr.am" in clean_url.lower():
                 try:
                     from scrapers.universal_harvester import UniversalContentHarvester
                     clean_url = UniversalContentHarvester.unroll_url(clean_url)
                 except Exception:
                     pass
-            # LEFT LAYER: For Instagram links, try our 3-Tier Downloader first (Apify CDN Cache ->
-            # open-source yt-dlp multi-slide .mp4 Carousel & Reel -> Apify single-post fallback)
+            # HOST-DIRECT ENGINE: For Instagram URLs, run strict $0-first waterfall
+            # (Tier 0 Cache -> Tier 1 yt-dlp + Neon session cookie -> Tier 2 Free Web Resolvers -> Tier 3 Apify ONLY if restricted)
             if "instagram.com" in clean_url.lower():
                 try:
                     from scrapers.content_harvester import ContentHarvester
                     ch = ContentHarvester()
-                    dl_3t = ch.download_media_3tier(clean_url, custom_id=task_id)
+                    dl_3t = ch.download_media_3tier(
+                        clean_url,
+                        custom_id=task_id,
+                        prefer_free_first=True,
+                        allow_apify_fallback=True,
+                    )
                     if dl_3t and dl_3t.get("filepath"):
                         dl = dl_3t
                         clean_handle = dl.get("author") or dl.get("uploader") or clean_handle
-                        platform_label = f"Instagram ({dl.get('media_kind', 'reel').title()})"
+                        tier_tag_map = {
+                            "tier0_local_cache": "$0 Cache",
+                            "tier0_cdn_cache": "$0 CDN Cache",
+                            "tier1_free_ytdlp": "$0 Free · yt-dlp",
+                            "tier2_free_web_resolver": "$0 Free · Web Resolver",
+                            "tier2_free_embed": "$0 Free · Embed",
+                            "tier3_apify_restricted_fallback": "Apify Restricted Fallback",
+                        }
+                        t_label = tier_tag_map.get(str(dl.get("tier") or ""), "$0 Free")
+                        platform_label = f"Instagram {dl.get('media_kind', 'reel').title()} · {t_label}"
+                    else:
+                        download_err_detail = getattr(ch, "last_error", None) or "Instagram restricted access to this Reel."
                 except Exception as ch_err:
-                    logger.warning(f"3-Tier Instagram downloader fallback notice: {ch_err}")
-            if not dl:
+                    logger.warning(f"Host-direct Instagram downloader error: {ch_err}")
+                    download_err_detail = str(ch_err)
+            else:
                 try:
                     from scrapers.universal_harvester import UniversalContentHarvester
                     u_harvester = UniversalContentHarvester()
@@ -829,8 +846,10 @@ class OctopusTelegramBot:
             if not dl or not dl.get("filepath") or not Path(dl.get("filepath", "")).exists():
                 logger.error(f"Cannot proceed with reel publishing: source download failed for {source_url}: {download_err_detail}")
                 err_lower = (download_err_detail or "").lower()
-                if "isn't available to everyone" in err_lower or "certain audiences" in err_lower or "login" in err_lower:
-                    reason_desc = "Instagram restricted access to this Reel (requires login / age-gated audience)."
+                if "apify" in err_lower and ("401" in err_lower or "402" in err_lower or "403" in err_lower or "fallback failed" in err_lower):
+                    reason_desc = download_err_detail
+                elif "isn't available to everyone" in err_lower or "certain audiences" in err_lower or "login" in err_lower:
+                    reason_desc = "Instagram restricted anonymous access to this Reel (cloud-IP login wall / age-gated)."
                 elif "private" in err_lower:
                     reason_desc = "This Reel belongs to a private Instagram account."
                 elif "not found" in err_lower or "404" in err_lower:
@@ -1795,9 +1814,8 @@ class OctopusTelegramBot:
             if len(parts) > 1 and parts[1].strip():
                 new_session_id = parts[1].strip().strip('"').strip("'")
                 try:
-                    from scrapers.instagram_harvester import InstagramHarvester
-                    cookie_file = settings.STORAGE_DIR / "cookies.txt"
-                    InstagramHarvester.write_session_cookie(new_session_id, cookie_file)
+                    from storage.db import save_instagram_session_id
+                    save_instagram_session_id(new_session_id)
                     env_path = settings.BASE_DIR / ".env"
                     if env_path.exists():
                         env_text = env_path.read_text(encoding="utf-8")
@@ -1806,12 +1824,10 @@ class OctopusTelegramBot:
                         else:
                             env_text += f"\nINSTAGRAM_SESSION_ID={new_session_id}\n"
                         env_path.write_text(env_text, encoding="utf-8")
-                    settings.INSTAGRAM_SESSION_ID = new_session_id
-                    os.environ["INSTAGRAM_SESSION_ID"] = new_session_id
                     self.send_text_message(
-                        "✅ *Instagram Session Connected Successfully!*\n\n"
-                        "🔑 Session ID has been registered and `cookies.txt` generated.\n"
-                        "Now restricted and age-gated Instagram Reel links will download and publish automatically!\n\n"
+                        "✅ *Instagram Session Connected & Saved to Neon DB!*\n\n"
+                        "🔑 Session ID is encrypted in Neon Postgres and `cookies.txt` is ready (survives Render deploys!).\n"
+                        "Telegram Reel links will now download at *$0 (zero Apify calls)* via Tier-1 `yt-dlp`!\n\n"
                         "👉 Send any Instagram Reel link now to test it.",
                         target_chat_id=chat_id
                     )

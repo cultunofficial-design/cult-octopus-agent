@@ -16,6 +16,7 @@ class ContentHarvester:
         from requests.adapters import HTTPAdapter
         self.download_dir = download_dir or settings.STORAGE_DIR
         self.download_dir.mkdir(parents=True, exist_ok=True)
+        self.last_error: Optional[str] = None
         self.headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         }
@@ -326,27 +327,33 @@ class ContentHarvester:
         source_url: str,
         custom_id: Optional[str] = None,
         apify_harvester=None,
+        prefer_free_first: bool = True,
+        allow_apify_fallback: bool = True,
     ) -> Optional[Dict]:
         """
-        3-Tier Omni Media Downloader supporting Reels, Photos, and Multi-Slide Carousels:
-          Tier 1 ($0.00, ~2s): Zero-Cost Apify Media CDN Cache (parallel slide stream)
-          Tier 2: Multi-platform yt-dlp (Instagram, YouTube Shorts, Reddit, TikTok)
-          Tier 3: Cloud-Safe Apify Single-Post Fallback (resultsLimit=1, $0.0027)
+        Strict $0-First Host-Direct Media Downloader (Reels, Photos, Multi-Slide Carousels):
+          Tier 0 ($0.00, <10ms): Local Disk Cache + 4-Hour CDN Cache
+          Tier 1 ($0.00, 1-4s):  yt-dlp (cookie-free anonymous first -> optional Neon IG session cookie)
+          Tier 2 ($0.00, 2-5s):  Free Serverless Web Resolvers (indown.io + public mirror video probes;
+                                 or anonymous embed for single-photo /p/ posts)
+          Tier 3 (LAST RESORT ONLY, $0.0027): Apify single-post fallback ONLY when Tiers 0-2 fail due
+                                 to Instagram restriction/login-wall/cloud-IP block (or incomplete mixed carousel).
         """
         from concurrent.futures import ThreadPoolExecutor
         from scrapers.apify_harvester import ApifyBatchedHarvester, extract_shortcode_from_url
 
+        self.last_error = None
         # Always unroll Instagram /share/... links (including cloud-IP /accounts/login/?next= redirects)
-        # BEFORE Tier 1/2/3 so Apify and yt-dlp always receive a canonical /reel/{sc}/ or /p/{sc}/ URL.
+        # BEFORE Tier 0/1/2/3 so every downloader sees a canonical /reel/{sc}/ or /p/{sc}/ URL.
         if source_url and ("/share/" in source_url or "instagr.am" in source_url.lower()):
             try:
                 from scrapers.universal_harvester import UniversalContentHarvester
                 unrolled = UniversalContentHarvester.unroll_url(source_url)
                 if unrolled and unrolled != source_url:
-                    logger.info(f"3-Tier Downloader unrolled {source_url} -> {unrolled}")
+                    logger.info(f"Downloader unrolled {source_url} -> {unrolled}")
                     source_url = unrolled
             except Exception as u_exc:
-                logger.debug(f"3-Tier unroll skipped: {u_exc}")
+                logger.debug(f"Downloader unroll skipped: {u_exc}")
         elif source_url and "instagram.com" in source_url.lower():
             sc_norm = extract_shortcode_from_url(source_url)
             if sc_norm:
@@ -354,7 +361,8 @@ class ContentHarvester:
                 source_url = f"https://www.instagram.com/{kind_norm}/{sc_norm}/"
 
         harvester = apify_harvester or ApifyBatchedHarvester()
-        cid = custom_id or extract_shortcode_from_url(source_url) or f"media_{abs(hash(source_url)) % 100000}"
+        sc_id = extract_shortcode_from_url(source_url)
+        cid = custom_id or sc_id or f"media_{abs(hash(source_url)) % 100000}"
 
         def _materialize_from_item(item: Dict, tier_label: str) -> Optional[Dict]:
             post_type = item.get("post_type", "Image")
@@ -420,57 +428,100 @@ class ContentHarvester:
                     }
             return None
 
-        # Tier 1: Zero-Cost Apify CDN Cache
+        # ------------------------------------------------------------------
+        # TIER 0 ($0.00): Local Disk Cache + 4-Hour CDN Cache
+        # ------------------------------------------------------------------
+        for cache_key in tuple(dict.fromkeys([k for k in (sc_id, cid) if k])):
+            for ext in ("_raw.mp4", ".mp4"):
+                local_hit = self.download_dir / f"{cache_key}{ext}"
+                if local_hit.exists() and local_hit.stat().st_size > 50000:
+                    logger.info(f"Tier-0 local disk cache hit ($0.00): {local_hit.name}")
+                    return {
+                        "media_kind": "reel",
+                        "tier": "tier0_local_cache",
+                        "shortCode": sc_id or cid,
+                        "filepath": str(local_hit),
+                        "title": f"Cached Reel {sc_id or cid}",
+                        "description": "",
+                        "author": "",
+                        "source_url": source_url,
+                    }
+
         cached = harvester.cache.get(source_url)
         if cached:
-            res = _materialize_from_item(cached, "tier1_cdn_cache")
+            res = _materialize_from_item(cached, "tier0_cdn_cache")
             if res:
                 return res
 
-        # CRITICAL FIX FOR MIXED PHOTO + VIDEO CAROUSELS (`/p/{shortcode}`):
-        # `yt-dlp` cannot download photo slides ("No video formats found!") and silently drops all
-        # photo slides in a 10–14 slide mixed carousel! For Instagram `/p/` post links, use Apify
-        # single-post (cached 4h, $0.0027) FIRST so ALL photo AND video slides download in exact order!
-        is_ig_post_url = "instagram.com" in source_url and ("/p/" in source_url)
-        if is_ig_post_url and harvester.is_configured:
+        # ------------------------------------------------------------------
+        # Optional Non-Free-First Mode (only if caller explicitly asks Apify first for /p/ carousels)
+        # ------------------------------------------------------------------
+        is_ig = "instagram.com" in source_url.lower()
+        is_ig_reel = is_ig and ("/reel/" in source_url or "/reels/" in source_url)
+        is_ig_post = is_ig and ("/p/" in source_url)
+        if not prefer_free_first and is_ig_post and allow_apify_fallback and harvester.is_configured:
             try:
                 single = harvester.fetch_single_post(source_url)
                 if single:
                     res = _materialize_from_item(single, "tier3_apify_single_full_carousel")
                     if res:
-                        logger.info(
-                            f"Downloaded COMPLETE Instagram post via Apify ({res.get('media_kind')}, "
-                            f"{len(res.get('slides') or [])} slide(s)) for {cid}"
-                        )
                         return res
             except Exception as ap_exc:
-                logger.warning(f"Apify full-carousel fetch failed for {source_url}, falling back to yt-dlp: {ap_exc}")
+                logger.warning(f"Apify full-carousel fetch failed for {source_url}, continuing free tiers: {ap_exc}")
 
-        # Tier 2: Open-source cookie-free yt-dlp (ideal $0 path for `/reel/` videos & non-IG links)
-        yt_smart = self.download_ytdlp_smart(source_url, custom_id=cid)
+        # ------------------------------------------------------------------
+        # TIER 1 ($0.00): Open-source yt-dlp (cookie-free anonymous -> Neon-persisted session cookie)
+        # ------------------------------------------------------------------
+        cookie_path: Optional[str] = None
+        if is_ig:
+            try:
+                from storage.db import hydrate_instagram_cookie_file
+                cookie_path = hydrate_instagram_cookie_file(self.download_dir / "cookies.txt")
+            except Exception:
+                default_ck = self.download_dir / "cookies.txt"
+                cookie_path = str(default_ck) if default_ck.exists() else None
+
+        yt_smart = self.download_ytdlp_smart(source_url, custom_id=cid, cookiefile=cookie_path)
         if yt_smart and yt_smart.get("filepath"):
-            # If yt-dlp detected missing photo slides in a mixed carousel, upgrade via Apify!
-            if yt_smart.get("incomplete_mixed_carousel") and "instagram.com" in source_url and harvester.is_configured:
+            # Only escalate to Apify if yt-dlp detected missing photo slides in a mixed carousel
+            if yt_smart.get("incomplete_mixed_carousel") and is_ig and allow_apify_fallback and harvester.is_configured:
                 logger.info(
                     f"yt-dlp returned partial mixed carousel ({len(yt_smart.get('slides') or [])}/"
-                    f"{yt_smart.get('total_entries')}); upgrading to Apify for ALL photo+video slides..."
+                    f"{yt_smart.get('total_entries')}); escalating to Tier-3 Apify for remaining slides..."
                 )
                 single = harvester.fetch_single_post(source_url)
                 if single:
-                    res = _materialize_from_item(single, "tier3_apify_mixed_upgrade")
+                    res = _materialize_from_item(single, "tier3_apify_restricted_fallback")
                     if res and len(res.get("slides") or []) >= len(yt_smart.get("slides") or []):
                         return res
+            yt_smart.setdefault("tier", "tier1_free_ytdlp")
             return yt_smart
 
-        yt_res = self.download_video(source_url, custom_id=cid)
+        yt_res = self.download_video(source_url, custom_id=cid, cookiefile=cookie_path)
         if yt_res and yt_res.get("filepath"):
             yt_res["media_kind"] = "reel"
-            yt_res["tier"] = "tier2_ytdlp"
+            yt_res["tier"] = "tier1_free_ytdlp"
             return yt_res
 
+        # ------------------------------------------------------------------
+        # TIER 2 ($0.00): Multi-Provider Free Serverless Web Resolvers (NO Apify!)
+        # ------------------------------------------------------------------
+        if is_ig and not is_ig_post:
+            try:
+                from scrapers.instagram_harvester import InstagramHarvester
+                ig_free = InstagramHarvester(download_dir=self.download_dir)
+                free_res = ig_free._download_via_free_resolvers(source_url, cid)
+                if free_res and free_res.get("filepath") and Path(free_res["filepath"]).exists():
+                    logger.info(f"Tier-2 $0 free web resolver succeeded for {cid}")
+                    free_res.setdefault("media_kind", "reel")
+                    free_res["tier"] = "tier2_free_web_resolver"
+                    return free_res
+            except Exception as fr_exc:
+                logger.warning(f"Tier-2 free web resolvers error for {cid}: {fr_exc}")
+
         # Tier 2B: Cookie-free anonymous Instagram embed fallback ONLY for single-photo /p/ posts
-        # (NEVER for /reel/ videos — otherwise it would grab the cover JPG instead of letting Tier 3 Apify fetch the MP4!)
-        if "instagram.com" in source_url and "/reel/" not in source_url and "/reels/" not in source_url:
+        # (NEVER for /reel/ videos — otherwise it would grab the cover JPG instead of an MP4!)
+        if is_ig and not is_ig_reel:
             sc = extract_shortcode_from_url(source_url)
             if sc:
                 try:
@@ -488,7 +539,7 @@ class ContentHarvester:
                             if saved:
                                 return {
                                     "media_kind": "photo",
-                                    "tier": "tier2_anonymous_embed",
+                                    "tier": "tier2_free_embed",
                                     "shortCode": sc,
                                     "filepath": str(saved),
                                     "slides": [{"index": 0, "type": "image", "filepath": str(saved), "url": img_url}],
@@ -500,12 +551,24 @@ class ContentHarvester:
                 except Exception as emb_exc:
                     logger.debug(f"Anonymous embed fallback skipped for {sc}: {emb_exc}")
 
-        # Tier 3: Cloud-Safe Apify Single-Post Fallback ($0.0027)
-        if "instagram.com" in source_url and harvester.is_configured:
+        # ------------------------------------------------------------------
+        # TIER 3 (LAST RESORT ONLY — $0.0027): Apify Single-Post Restricted Fallback
+        # Triggered ONLY after Tiers 0, 1, and 2 ALL failed (restriction / login wall / cloud-IP block)
+        # ------------------------------------------------------------------
+        apify_diag = None
+        if is_ig and allow_apify_fallback and harvester.is_configured:
+            logger.info(f"Tiers 0-2 ($0 free) restricted/blocked for {cid}; escalating to Tier-3 Apify last-resort fallback...")
             single = harvester.fetch_single_post(source_url)
             if single:
-                res = _materialize_from_item(single, "tier3_apify_single")
+                res = _materialize_from_item(single, "tier3_apify_restricted_fallback")
                 if res:
                     return res
+            apify_diag = getattr(harvester, "last_error", None)
+        elif is_ig and allow_apify_fallback and not harvester.is_configured:
+            apify_diag = "Apify fallback not configured"
 
+        if apify_diag:
+            self.last_error = f"Free download tiers blocked by Instagram cloud-IP/login restriction; Tier-3 Apify fallback failed ({apify_diag})."
+        else:
+            self.last_error = "Instagram restricted anonymous access to this Reel (requires login / session cookie or direct MP4 upload)."
         return None

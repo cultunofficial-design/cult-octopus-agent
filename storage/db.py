@@ -1806,6 +1806,7 @@ RUNTIME_SECRET_KEYS = (
     "APIFY_TOKEN",
     "APIFY_RESULTS_PER_PAGE",
     "APIFY_NEWER_THAN",
+    "INSTAGRAM_SESSION_ID",
 )
 
 
@@ -1824,6 +1825,53 @@ def set_secret_setting(key: str, value: str) -> None:
         set_config_value(key, "")
         return
     set_config_value(key, encrypt_secret(clean_val))
+
+
+def save_instagram_session_id(session_id: str) -> Optional[str]:
+    """
+    Encrypts & persists `INSTAGRAM_SESSION_ID` in Neon/SQLite `system_settings` and regenerates
+    `storage/cookies.txt` so authenticated $0 yt-dlp downloads survive Render deploys/restarts.
+    """
+    import os as _os
+    clean = str(session_id or "").strip().strip('"').strip("'")
+    if not clean:
+        return None
+    set_secret_setting("INSTAGRAM_SESSION_ID", clean)
+    _os.environ["INSTAGRAM_SESSION_ID"] = clean
+    setattr(settings, "INSTAGRAM_SESSION_ID", clean)
+    return hydrate_instagram_cookie_file(settings.STORAGE_DIR / "cookies.txt", session_id_override=clean)
+
+
+def hydrate_instagram_cookie_file(
+    cookie_path: Optional[Path] = None,
+    session_id_override: Optional[str] = None,
+) -> Optional[str]:
+    """
+    Ensures Netscape `cookies.txt` exists on disk whenever `INSTAGRAM_SESSION_ID` is stored
+    in env or Neon Postgres `system_settings`. Returns the cookie path string or None.
+    """
+    import os as _os
+    target = Path(cookie_path or (settings.STORAGE_DIR / "cookies.txt"))
+    sid = (
+        str(session_id_override or "").strip()
+        or str(getattr(settings, "INSTAGRAM_SESSION_ID", "") or "").strip()
+        or str(_os.getenv("INSTAGRAM_SESSION_ID", "") or "").strip()
+    )
+    if not sid:
+        try:
+            sid = get_secret_setting("INSTAGRAM_SESSION_ID", "").strip()
+            if sid:
+                _os.environ["INSTAGRAM_SESSION_ID"] = sid
+                setattr(settings, "INSTAGRAM_SESSION_ID", sid)
+        except Exception:
+            sid = ""
+    if not sid:
+        return str(target) if target.exists() and target.stat().st_size > 20 else None
+    try:
+        from scrapers.instagram_harvester import InstagramHarvester
+        return InstagramHarvester.write_session_cookie(sid, target)
+    except Exception:
+        return str(target) if target.exists() else None
 
 
 def load_runtime_secrets_from_db() -> Dict[str, bool]:

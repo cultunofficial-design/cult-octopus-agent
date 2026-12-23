@@ -283,22 +283,141 @@ class InstagramHarvester:
         logger.info(f"Generated Netscape Instagram cookie file at {cookie_path}")
         return str(cookie_path)
 
-    def _download_via_web_resolver(self, permalink: str, custom_id: str) -> Optional[Dict[str, Any]]:
+    def _probe_video_duration(self, path: Path) -> int:
+        import subprocess
+        try:
+            p_res = subprocess.run(
+                [
+                    "ffprobe", "-v", "error",
+                    "-show_entries", "format=duration",
+                    "-of", "default=noprint_wrappers=1:nokey=1",
+                    str(path),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if p_res.returncode == 0 and p_res.stdout.strip():
+                return max(1, int(float(p_res.stdout.strip())))
+        except Exception:
+            pass
+        return 15
+
+    def _download_via_public_mirror(self, clean_url: str, custom_id: str) -> Optional[Dict[str, Any]]:
+        """
+        $0 Free Tier-2B resolver: probes public Instagram OpenGraph video mirrors
+        (ddinstagram / kkinstagram / vxinstagram) for a direct MP4 stream before ever touching Apify.
+        """
+        import html as _html
+        m_sc = re.search(r"/(?:reel|reels|p|tv)/([A-Za-z0-9_-]{6,20})", clean_url)
+        if not m_sc:
+            return None
+        sc = m_sc.group(1)
+        out_path = self.download_dir / f"{custom_id}_raw.mp4"
+        mirror_urls = [
+            f"https://www.ddinstagram.com/reel/{sc}/",
+            f"https://kkinstagram.com/reel/{sc}/",
+            f"https://vxinstagram.com/reel/{sc}/",
+        ]
+        headers = {
+            "User-Agent": "TelegramBot (like TwitterBot)",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        }
+        for m_url in mirror_urls:
+            try:
+                r = requests.get(m_url, headers=headers, timeout=10, allow_redirects=True)
+                if r.status_code != 200 or not r.text:
+                    continue
+                vid_candidates = []
+                for pat in (
+                    r'<meta[^>]+property=["\']og:video(?::secure_url)?["\'][^>]+content=["\'](https?://[^"\']+)["\']',
+                    r'<meta[^>]+content=["\'](https?://[^"\']+)["\'][^>]+property=["\']og:video(?::secure_url)?["\']',
+                    r'<source[^>]+src=["\'](https?://[^"\']+\.mp4[^"\']*)["\']',
+                ):
+                    for found in re.findall(pat, r.text, re.IGNORECASE):
+                        u = _html.unescape(found).strip()
+                        if u and u not in vid_candidates:
+                            vid_candidates.append(u)
+                if not vid_candidates:
+                    continue
+                for v_url in vid_candidates[:2]:
+                    try:
+                        with requests.get(v_url, headers={"User-Agent": self.headers["User-Agent"]}, stream=True, timeout=25) as rs:
+                            rs.raise_for_status()
+                            ctype = (rs.headers.get("Content-Type") or "").lower()
+                            if "text/html" in ctype:
+                                continue
+                            with open(out_path, "wb") as f_out:
+                                for chunk in rs.iter_content(chunk_size=65536):
+                                    if chunk:
+                                        f_out.write(chunk)
+                        if out_path.exists() and out_path.stat().st_size > 50000:
+                            # Extract optional description/author from og:description / og:title
+                            desc_m = re.search(r'<meta[^>]+property=["\']og:description["\'][^>]+content=["\']([^"\']*)["\']', r.text, re.IGNORECASE)
+                            title_m = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']*)["\']', r.text, re.IGNORECASE)
+                            desc = _html.unescape(desc_m.group(1)).strip() if desc_m else ""
+                            title = _html.unescape(title_m.group(1)).strip() if title_m else f"Instagram Reel {custom_id}"
+                            author = ""
+                            am = re.search(r"@([A-Za-z0-9._]{2,30})", title)
+                            if am:
+                                author = am.group(1)
+                            logger.info(f"Free public mirror ({m_url}) downloaded {out_path.stat().st_size} bytes -> {out_path.name}")
+                            return {
+                                "filepath": str(out_path),
+                                "media_kind": "reel",
+                                "tier": "tier2_free_web_resolver",
+                                "shortCode": sc,
+                                "title": title[:80],
+                                "description": desc,
+                                "duration": self._probe_video_duration(out_path),
+                                "author": author,
+                                "source_url": clean_url,
+                            }
+                    except Exception:
+                        continue
+            except Exception as exc:
+                logger.debug(f"Public mirror {m_url} skipped: {exc}")
+        return None
+
+    def _download_via_free_resolvers(self, permalink: str, custom_id: str) -> Optional[Dict[str, Any]]:
+        """
+        Multi-provider $0 Free Serverless Web Resolver chain (Tier 2).
+        Exhausts free CDN/mirror resolvers BEFORE ever escalating to Apify:
+          2A. indown.io direct CDN resolver (fast 2-attempt pass)
+          2B. Public OpenGraph mirror video probe (ddinstagram / kkinstagram / vxinstagram)
+        """
+        clean_url = permalink.strip()
+        shortcode_match = re.search(r"/(?:reel|reels|p|tv)/([A-Za-z0-9_-]{6,20})", permalink)
+        if shortcode_match:
+            clean_url = f"https://www.instagram.com/reel/{shortcode_match.group(1)}/"
+
+        res_indown = self._download_via_web_resolver(clean_url, custom_id, max_attempts=2)
+        if res_indown and res_indown.get("filepath") and Path(res_indown["filepath"]).exists():
+            res_indown.setdefault("media_kind", "reel")
+            res_indown["tier"] = "tier2_free_web_resolver"
+            return res_indown
+
+        res_mirror = self._download_via_public_mirror(clean_url, custom_id)
+        if res_mirror and res_mirror.get("filepath") and Path(res_mirror["filepath"]).exists():
+            return res_mirror
+
+        return None
+
+    def _download_via_web_resolver(self, permalink: str, custom_id: str, max_attempts: int = 2) -> Optional[Dict[str, Any]]:
         """
         Serverless web resolver fallback for age-gated, login-walled, or audience-restricted Reels.
         Resolves direct Instagram CDN stream URLs (scontent*.cdninstagram.com) without requiring
         local browser session cookies or DPAPI decryption.
         """
         import html
-        import subprocess
 
         clean_url = permalink.strip()
-        shortcode_match = re.search(r'/(?:reel|p|tv)/([A-Za-z0-9_-]{10,14})', permalink)
+        shortcode_match = re.search(r'/(?:reel|reels|p|tv)/([A-Za-z0-9_-]{6,20})', permalink)
         if shortcode_match:
             clean_url = f"https://www.instagram.com/reel/{shortcode_match.group(1)}/"
 
         out_path = self.download_dir / f"{custom_id}_raw.mp4"
-        logger.info(f"Triggering web resolver fallback for restricted Reel {clean_url} -> {out_path.name}")
+        logger.info(f"Triggering $0 free web resolver (indown.io) for Reel {clean_url} -> {out_path.name}")
 
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -306,7 +425,7 @@ class InstagramHarvester:
             "Accept-Language": "en-US,en;q=0.9"
         }
 
-        for attempt in range(1, 4):
+        for attempt in range(1, max(1, int(max_attempts)) + 1):
             try:
                 s = requests.Session()
                 s.headers.update(headers)
@@ -351,24 +470,13 @@ class InstagramHarvester:
 
                 if out_path.exists() and out_path.stat().st_size > 50000:
                     logger.info(f"Web resolver successfully downloaded {out_path.stat().st_size} bytes to {out_path.name}")
-                    dur = 15
-                    try:
-                        probe_cmd = [
-                            "ffprobe", "-v", "error",
-                            "-show_entries", "format=duration",
-                            "-of", "default=noprint_wrappers=1:nokey=1",
-                            str(out_path)
-                        ]
-                        p_res = subprocess.run(probe_cmd, capture_output=True, text=True, timeout=5)
-                        if p_res.returncode == 0 and p_res.stdout.strip():
-                            dur = int(float(p_res.stdout.strip()))
-                    except Exception:
-                        pass
-
+                    dur = self._probe_video_duration(out_path)
                     return {
                         "filepath": str(out_path),
+                        "media_kind": "reel",
+                        "tier": "tier2_free_web_resolver",
                         "title": f"Instagram Reel {custom_id}",
-                        "description": "High resolution Reel ingested via web resolver fallback",
+                        "description": "High resolution Reel ingested via $0 web resolver",
                         "duration": dur,
                         "author": "instagram_reel"
                     }

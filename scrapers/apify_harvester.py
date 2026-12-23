@@ -333,6 +333,7 @@ class ApifyBatchedHarvester:
         self.budget = budget or ApifyBudgetTracker(monthly_cap_usd=settings.APIFY_FREE_TIER_USD)
         self.cooldown = ApifyCooldownGuard()
         self._telegram = telegram
+        self.last_error: Optional[str] = None
 
     @property
     def is_configured(self) -> bool:
@@ -634,13 +635,16 @@ class ApifyBatchedHarvester:
         }
 
     def fetch_single_post(self, post_url: str) -> Optional[Dict[str, Any]]:
-        """Tier-3 Cloud-Safe Fallback: fetches a single Instagram URL via Apify (resultsLimit=1, $0.0027)."""
+        """Tier-3 Cloud-Safe Last-Resort Fallback: fetches a single Instagram URL via Apify (resultsLimit=1, $0.0027)."""
+        self.last_error = None
         if not self.is_configured or not post_url:
+            self.last_error = "Apify token not configured"
             return None
         cached = self.cache.get(post_url)
         if cached:
             return cached
         if not self.budget.can_spend(expected_items=1):
+            self.last_error = "Apify monthly free-tier credit cap reached"
             return None
         payload = {
             "directUrls": [post_url.strip()],
@@ -652,12 +656,15 @@ class ApifyBatchedHarvester:
             res = requests.post(url, json=payload, timeout=115)
             if res.status_code == 402:
                 self.budget.record_usage(0, hard_stop=True)
+                self.last_error = "Apify monthly credit exhausted (HTTP 402)"
                 self._alert_telegram("💳 Apify Monthly Credit Reached!")
                 return None
             if res.status_code in (401, 403):
+                self.last_error = f"Apify token rejected (HTTP {res.status_code}) — update APIFY_TOKEN in Dashboard Settings"
                 self._alert_telegram("🔑 Apify Token Rejected — update APIFY_TOKEN")
                 return None
             if res.status_code not in (200, 201):
+                self.last_error = f"Apify returned HTTP {res.status_code}"
                 return None
             raw_items = res.json()
             if isinstance(raw_items, list) and raw_items:
@@ -666,6 +673,10 @@ class ApifyBatchedHarvester:
                     self.cache.put_items([norm])
                     self.budget.record_usage(1)
                     return norm
+                self.last_error = "Apify returned post without downloadable media"
+            else:
+                self.last_error = "Apify returned 0 items for this URL"
         except Exception as exc:
+            self.last_error = f"Apify fallback network error: {exc}"
             logger.warning(f"Apify single-post fallback failed for {post_url}: {exc}")
         return None

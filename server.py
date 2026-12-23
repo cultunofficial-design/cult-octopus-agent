@@ -1920,6 +1920,13 @@ def start_scheduler_lifecycle():
         except Exception as _tun_err:
             logger.debug(f"Startup Cloudflare tunnel pre-warm skipped: {_tun_err}")
         try:
+            from storage.db import hydrate_instagram_cookie_file
+            ck = hydrate_instagram_cookie_file()
+            if ck:
+                logger.info(f"Hydrated Neon-persisted Instagram session cookie for $0 host downloads: {ck}")
+        except Exception:
+            pass
+        try:
             _cleanup_old_rendered_media(max_age_hours=72)
         except Exception:
             pass
