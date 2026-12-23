@@ -112,11 +112,11 @@ def get_best_vcodec_args() -> List[str]:
         or os.getenv("LOW_MEMORY_MODE", "").lower() in ("1", "true")
     )
     if is_low_mem:
-        logger.info("VideoCompositor: Cloud low-memory CPU libx264 profile activated (threads=2, rc-lookahead=10)")
+        logger.info("VideoCompositor: Cloud fast low-memory CPU libx264 profile activated (ultrafast, threads=2)")
         _DETECTED_VCODEC_ARGS = [
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
-            "-maxrate", "4200k", "-bufsize", "4200k",
-            "-x264-params", "rc-lookahead=10:sync-lookahead=0:threads=2",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20",
+            "-maxrate", "4500k", "-bufsize", "4500k",
+            "-x264-params", "rc-lookahead=5:sync-lookahead=0:threads=2",
         ]
     else:
         logger.info("VideoCompositor: Hardware acceleration not found, using CPU libx264")
@@ -273,7 +273,17 @@ class VideoCompositor:
             )
             ff_threads = "2" if is_cloud_low_mem else "0"
             hw_args = [] if is_cloud_low_mem else ["-hwaccel", "auto"]
-            audio_args = ["-c:a", "aac", "-b:a", "192k"]
+            # Stream-copy AAC audio on cloud containers (0% CPU, 100% lossless original audio)
+            audio_is_aac = False
+            try:
+                ap = subprocess.run(
+                    ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name", "-of", "default=noprint_wrappers=1:nokey=1", str(input_path)],
+                    capture_output=True, text=True, timeout=5,
+                )
+                audio_is_aac = (ap.returncode == 0 and ap.stdout.strip().lower() == "aac")
+            except Exception:
+                audio_is_aac = False
+            audio_args = ["-c:a", "copy"] if audio_is_aac else ["-c:a", "aac", "-b:a", "192k"]
             common_tail = ["-pix_fmt", "yuv420p"] + audio_args + ["-movflags", "+faststart"] + self._vcodec_args()
 
             if profile in ("light_brand", "concert_tag", "raw_watermark", "logo_only", "raw_full_bleed"):

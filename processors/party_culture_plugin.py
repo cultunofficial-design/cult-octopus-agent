@@ -209,6 +209,17 @@ class PartyCultureNichePlugin(NichePluginBase):
 
         cleaned = re.sub(r"#\w+", "", str(raw_caption or "")).strip()
         cleaned = re.sub(r"\s{2,}", " ", cleaned)
+        # Never leak internal downloader/system placeholder text into live Instagram captions
+        _PLACEHOLDER_PATTERNS = (
+            "ingested via",
+            "web resolver",
+            "cached media stream",
+            "direct stream parsed",
+            "uploaded via telegram",
+            "multi-account synthesis",
+        )
+        if any(p in cleaned.lower() for p in _PLACEHOLDER_PATTERNS):
+            cleaned = ""
         if not cleaned:
             cleaned = (
                 "Pure live atmosphere — turn the sound up and feel the energy."
@@ -256,7 +267,16 @@ class PartyCultureNichePlugin(NichePluginBase):
             # Ignore display names containing spaces/emojis unless a clean handle is embedded
             m_handle = re.search(r"(?:by\s+|@)([A-Za-z0-9._]{2,30})", src_clean, re.IGNORECASE)
             src_clean = m_handle.group(1) if m_handle else ""
-        if src_clean and src_clean.lower() not in ("source", "custom", "direct", "cached_source", "telegram_user"):
+        if src_clean and src_clean.lower() not in (
+            "source",
+            "custom",
+            "direct",
+            "cached_source",
+            "curated_source",
+            "telegram_user",
+            "instagram_reel",
+            "direct_stream",
+        ):
             credit = f"\n\nvia @{src_clean}"
 
         return f"{opener}\n\n{cleaned}\n\n{cta_line}{credit}\n\n{' '.join(tags)}"

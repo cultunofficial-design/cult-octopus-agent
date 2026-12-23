@@ -471,14 +471,40 @@ class InstagramHarvester:
                 if out_path.exists() and out_path.stat().st_size > 50000:
                     logger.info(f"Web resolver successfully downloaded {out_path.stat().st_size} bytes to {out_path.name}")
                     dur = self._probe_video_duration(out_path)
+                    # Best-effort $0 metadata lookup from public embed HTML (real caption + @author, never fake placeholders!)
+                    real_desc = ""
+                    real_author = ""
+                    try:
+                        sc_m = re.search(r"/(?:reel|reels|p|tv)/([A-Za-z0-9_-]{6,20})", clean_url)
+                        if sc_m:
+                            emb_r = requests.get(
+                                f"https://www.instagram.com/p/{sc_m.group(1)}/embed/captioned/",
+                                headers=headers,
+                                timeout=8,
+                            )
+                            if emb_r.status_code == 200 and emb_r.text:
+                                u_m = re.search(r'class="[^"]*UsernameText[^"]*"[^>]*>([^<]+)<', emb_r.text)
+                                if u_m:
+                                    real_author = html.unescape(u_m.group(1)).strip().lstrip("@")
+                                c_m = re.search(r'class="[^"]*Caption[^"]*"[^>]*>(.*?)</div>', emb_r.text, re.S)
+                                if c_m:
+                                    c_txt = re.sub(r"<[^>]+>", " ", c_m.group(1))
+                                    c_txt = html.unescape(re.sub(r"\s+", " ", c_txt)).strip()
+                                    if real_author and c_txt.lower().startswith(real_author.lower()):
+                                        c_txt = c_txt[len(real_author):].strip()
+                                    c_txt = re.sub(r"\s*view all \d+ comments.*$", "", c_txt, flags=re.I).strip()
+                                    if len(c_txt) >= 6:
+                                        real_desc = c_txt[:400]
+                    except Exception:
+                        pass
                     return {
                         "filepath": str(out_path),
                         "media_kind": "reel",
                         "tier": "tier2_free_web_resolver",
-                        "title": f"Instagram Reel {custom_id}",
-                        "description": "High resolution Reel ingested via $0 web resolver",
+                        "title": real_desc[:80] if real_desc else "",
+                        "description": real_desc,
                         "duration": dur,
-                        "author": "instagram_reel"
+                        "author": real_author,
                     }
             except Exception as w_err:
                 logger.warning(f"Web resolver attempt {attempt} error: {w_err}")

@@ -1136,57 +1136,84 @@ class OctopusTelegramBot:
                 logger.warning(f"Bounds detection in Telegram execution skipped: {be}")
 
         rendered_paths: Dict[str, str] = {}
-        if is_party_logo:
-            # Render ONCE with the niche's saved transparent CULT logo and reuse across sibling pages
-            # sharing the same logo (ultra-fast and 512MB Render safe!)
-            from processors.party_culture_plugin import party_culture_plugin
-            from renderers.niche_templates import get_template_for_niche
-            _party_tpl = get_template_for_niche(niche_id)
-            shared_logo_render: Optional[str] = None
-            for idx, acc in enumerate(target_accs):
-                has_custom_acc_logo = bool(acc.get("logo_path") and Path(str(acc["logo_path"])).exists())
-                if shared_logo_render and not has_custom_acc_logo and Path(shared_logo_render).exists():
-                    rendered_paths[acc["id"]] = shared_logo_render
-                    continue
-                p_res = party_culture_plugin.process_reel(
-                    video_path=dl["filepath"],
-                    account={**acc, "niche_id": niche_id},
-                    template=_party_tpl,
-                    context={
-                        "task_id": task_id,
-                        "raw_caption": source_desc,
-                        "source_username": (clean_handle if clean_handle != "curated_source" else ""),
-                        "output_dir": str(settings.OUTPUT_DIR),
-                        "output_filename": f"{task_id}_{acc['id']}.mp4",
-                    },
-                )
-                out_mp4 = p_res.get("reel_path") or str(dl["filepath"])
-                rendered_paths[acc["id"]] = out_mp4
-                if not has_custom_acc_logo and Path(out_mp4).exists():
-                    shared_logo_render = out_mp4
-        else:
-            def _render_acc_worker(item):
-                idx, acc = item
-                acc_hook = (
-                    multi_dance_packages[idx]["hook_text"]
-                    if (multi_dance_packages and idx < len(multi_dance_packages))
-                    else hook
-                )
-                r_path = self.fanout.generate_account_customized_reel(
-                    raw_video_path=dl["filepath"],
-                    hook_text=acc_hook,
-                    account=acc,
-                    task_id=task_id,
-                    account_index=idx,
-                    highlight_word=highlight_word,
-                    crop_box=cached_crop_box
-                )
-                return acc["id"], r_path or str(dl["filepath"])
+        _edit_done_ev = threading.Event()
+        _edit_start_ts = time.time()
 
-            worker_count = 1 if (os.getenv("RENDER") or os.getenv("IS_RENDER")) else min(4, max(1, len(target_accs)))
-            with ThreadPoolExecutor(max_workers=worker_count) as pool:
-                for acc_id, r_path in pool.map(_render_acc_worker, enumerate(target_accs)):
-                    rendered_paths[acc_id] = r_path
+        def _edit_heartbeat():
+            while not _edit_done_ev.wait(15.0):
+                secs = int(time.time() - _edit_start_ts)
+                s3_tick = f"⏳ <b>3. Editing:</b> Rendering 1080p HD Reel ({edit_mode_label}) · {secs}s..."
+                try:
+                    update_progress(s1, s2, s3_tick, s4)
+                except Exception:
+                    pass
+
+        threading.Thread(target=_edit_heartbeat, daemon=True).start()
+        try:
+            if is_party_logo:
+                # Render ONCE with the niche's saved transparent CULT logo and reuse across sibling pages
+                # sharing the same logo (ultra-fast and 512MB Render safe!)
+                from processors.party_culture_plugin import party_culture_plugin
+                from renderers.niche_templates import get_template_for_niche
+                _party_tpl = get_template_for_niche(niche_id)
+                shared_logo_render: Optional[str] = None
+                for idx, acc in enumerate(target_accs):
+                    has_custom_acc_logo = bool(acc.get("logo_path") and Path(str(acc["logo_path"])).exists())
+                    if shared_logo_render and not has_custom_acc_logo and Path(shared_logo_render).exists():
+                        rendered_paths[acc["id"]] = shared_logo_render
+                        continue
+                    p_res = party_culture_plugin.process_reel(
+                        video_path=dl["filepath"],
+                        account={**acc, "niche_id": niche_id},
+                        template=_party_tpl,
+                        context={
+                            "task_id": task_id,
+                            "raw_caption": source_desc,
+                            "source_username": (clean_handle if clean_handle != "curated_source" else ""),
+                            "output_dir": str(settings.OUTPUT_DIR),
+                            "output_filename": f"{task_id}_{acc['id']}.mp4",
+                        },
+                    )
+                    out_mp4 = p_res.get("reel_path") or str(dl["filepath"])
+                    rendered_paths[acc["id"]] = out_mp4
+                    if not has_custom_acc_logo and Path(out_mp4).exists():
+                        shared_logo_render = out_mp4
+            else:
+                def _render_acc_worker(item):
+                    idx, acc = item
+                    acc_hook = (
+                        multi_dance_packages[idx]["hook_text"]
+                        if (multi_dance_packages and idx < len(multi_dance_packages))
+                        else hook
+                    )
+                    r_path = self.fanout.generate_account_customized_reel(
+                        raw_video_path=dl["filepath"],
+                        hook_text=acc_hook,
+                        account=acc,
+                        task_id=task_id,
+                        account_index=idx,
+                        highlight_word=highlight_word,
+                        crop_box=cached_crop_box
+                    )
+                    return acc["id"], r_path or str(dl["filepath"])
+
+                worker_count = 1 if (os.getenv("RENDER") or os.getenv("IS_RENDER")) else min(4, max(1, len(target_accs)))
+                with ThreadPoolExecutor(max_workers=worker_count) as pool:
+                    for acc_id, r_path in pool.map(_render_acc_worker, enumerate(target_accs)):
+                        rendered_paths[acc_id] = r_path
+        except Exception as edit_exc:
+            logger.exception(f"Step 3 video editing failed for {task_id}: {edit_exc}")
+            s3 = f"❌ <b>3. Editing:</b> Failed — {_html.escape(str(edit_exc)[:140])}"
+            s4 = "❌ <b>4. Publishing to Instagram:</b> Aborted"
+            update_progress(s1, s2, s3, s4)
+            return {
+                "session_id": session_id,
+                "step": "failed",
+                "niche_id": niche_id,
+                "error": str(edit_exc),
+            }
+        finally:
+            _edit_done_ev.set()
 
         v_ready_label = (
             "1080×1920 HD Ready (Clean 9:16 + CULT Logo)"
@@ -1365,6 +1392,19 @@ class OctopusTelegramBot:
                     logger.error(f"Parallel fanout worker error: {ex}")
 
         elapsed_sec = round(time.time() - start_exec_ts, 1)
+        try:
+            insert_or_update_reel({
+                "id": task_id,
+                "source_url": source_url,
+                "original_title": dl.get("title"),
+                "hook_text": hook,
+                "highlight_word": highlight_word,
+                "caption": caption,
+                "raw_video_path": dl["filepath"],
+                "status": "PUBLISHED" if success_count > 0 else "FAILED",
+            })
+        except Exception:
+            pass
         if success_count > 0:
             s4 = f"✅ <b>4. Publishing to Instagram:</b> Feed Reel + Story Live ({success_count}/{total_accounts_count})"
             footer_parts = ["🎉 <b>Published Live to Instagram!</b>"]
