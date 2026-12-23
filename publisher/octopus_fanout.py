@@ -85,6 +85,20 @@ class OctopusFanoutEngine:
             logger.info(f"Girls' Dance raw AS-IS passthrough for {account.get('handle')} ({output_filename}) — zero text or edits.")
             return passthrough_path
 
+        # Hydrate niche logo & placement config (Parties / Culture / Concerts logo_only profiles)
+        logo_pos, logo_sz, logo_op, logo_override = "top_right", "medium", 0.88, account.get("logo_path")
+        try:
+            from storage.db import get_niche_cluster, hydrate_niche_logo_path
+            _cl = get_niche_cluster(niche_key, allow_placeholders=False)
+            _acfg = _cl.get("automation_config") or {}
+            logo_pos = str(_acfg.get("logo_position") or "top_right")
+            logo_sz = str(_acfg.get("logo_size") or "medium")
+            logo_op = float(_acfg.get("logo_opacity") if _acfg.get("logo_opacity") is not None else 0.88)
+            if not logo_override or not Path(str(logo_override)).exists():
+                logo_override = hydrate_niche_logo_path(niche_key) or logo_override
+        except Exception:
+            pass
+
         channel_profile = ChannelProfile(
             handle=account["handle"],
             display_name=account["display_name"],
@@ -96,7 +110,7 @@ class OctopusFanoutEngine:
             brand_color=account.get("brand_color") or getattr(template, "highlight_color", "#CCFF00"),
             avatar_initials=account.get("avatar_initials") or "AI",
             middle_brand_name=account.get("middle_brand_name") or str(account["display_name"]).upper(),
-            logo_path=account.get("logo_path"),
+            logo_path=logo_override,
         )
         
         rendered_path = self.compositor.build_reel(
@@ -107,8 +121,13 @@ class OctopusFanoutEngine:
             account_index=account_index,
             apply_anti_shadowban=True,
             highlight_word=highlight_word,
+            template=template,
             crop_box=crop_box,
-            auto_crop_header=auto_crop_header
+            auto_crop_header=False if getattr(template, "render_profile", "") == "logo_only" else auto_crop_header,
+            logo_position=logo_pos,
+            logo_size=logo_sz,
+            logo_opacity=logo_op,
+            logo_path_override=logo_override,
         )
         return rendered_path
 
@@ -175,10 +194,48 @@ class OctopusFanoutEngine:
 
         auto_story = auto_share_to_story or bool(account.get("auto_share_to_story")) or bool(extra_telemetry and extra_telemetry.get("auto_share_to_story"))
 
-        # When local video file is present, try Meta Resumable Upload API first;
-        # if Meta's rupload endpoint rejects with 400 ProcessingFailedError or timeout,
-        # automatically fall back to Meta's video_url pull via our live HTTPS tunnel!
-        if local_file and (not dry_run or "localhost" in settings.PUBLIC_BASE_URL):
+        pub_base = str(getattr(settings, "PUBLIC_BASE_URL", "") or "").strip().rstrip("/")
+        is_public_https = pub_base.startswith("https://") and ("localhost" not in pub_base) and ("127.0.0.1" not in pub_base)
+
+        if not dry_run:
+            raw_tok = str(account.get("access_token") or "").strip()
+            ig_uid = str(account.get("ig_user_id") or "").strip()
+            if not ig_uid or len(raw_tok) < 20 or "****" in raw_tok:
+                err = f"Missing or invalid Meta Graph API credentials for {account.get('handle')} — add IG User ID & Page Access Token in Dashboard."
+                update_broadcast_log(log_id, {"status": "FAILED", "error_message": err})
+                return {"account_id": account["id"], "handle": account["handle"], "success": False, "error": err}
+
+        # On live HTTPS cloud deployments (Render), publish via direct HTTPS `video_url` FIRST
+        # (faster & avoids Meta rupload 400 ProcessingFailedError), falling back to rupload if needed.
+        if is_public_https and local_file and not dry_run:
+            try:
+                rel_out = local_file.resolve().relative_to(settings.OUTPUT_DIR.resolve()).as_posix()
+                public_url = f"{pub_base}/output/{rel_out}"
+            except Exception:
+                public_url = f"{pub_base}/output/{local_file.name}"
+            logger.info(f"Publishing via Cloud HTTPS video_url for {account.get('handle')}: {public_url}")
+            result = publisher.publish_reel(
+                video_public_url=public_url,
+                caption=caption,
+                share_to_feed=True,
+                auto_share_to_story=auto_story,
+                dry_run=dry_run,
+                on_progress=on_account_progress,
+            )
+            if not result.get("success"):
+                logger.warning(
+                    f"Cloud HTTPS video_url failed for {account.get('handle')} ({str(result.get('error'))[:90]}); "
+                    "retrying via Meta Resumable Upload..."
+                )
+                result = publisher.publish_local_reel(
+                    local_video_path=str(local_file),
+                    caption=caption,
+                    share_to_feed=True,
+                    auto_share_to_story=auto_story,
+                    dry_run=dry_run,
+                    on_progress=on_account_progress,
+                )
+        elif local_file and (not dry_run or "localhost" in pub_base):
             logger.info(f"Publishing via Meta Resumable Upload for {account.get('handle')}: {local_file.name}")
             result = publisher.publish_local_reel(
                 local_video_path=str(local_file),
@@ -211,7 +268,7 @@ class OctopusFanoutEngine:
                     except Exception as fb_exc:
                         logger.warning(f"HTTPS video_url fallback skipped: {fb_exc}")
         else:
-            public_url = f"{settings.PUBLIC_BASE_URL}/output/{rendered_filename}"
+            public_url = f"{pub_base}/output/{rendered_filename}"
             result = publisher.publish_reel(
                 video_public_url=public_url,
                 caption=caption,
@@ -298,6 +355,7 @@ class OctopusFanoutEngine:
                 logger.warning(f"Failed to generate multi-account dance packages: {e}")
 
         tasks: List[Dict[str, Any]] = []
+        shared_logo_render_cache: Dict[str, str] = {}
         for idx, account in enumerate(target_accounts):
             raw_input = reel.get("raw_video_path") or (master_rendered if is_pre_rendered else None)
 
@@ -307,8 +365,19 @@ class OctopusFanoutEngine:
                 else reel.get("hook_text", "")
             )
 
-            # Account-customised reel with perceptual video/audio mutation & metadata spoofing
-            if raw_input and Path(raw_input).exists():
+            acc_niche_key = account.get("niche_id") or account.get("niche", "")
+            acc_tpl = get_template_for_niche(acc_niche_key)
+            is_logo_only = getattr(acc_tpl, "render_profile", "") == "logo_only"
+            shared_logo_key = (
+                f"{acc_niche_key}:{account.get('logo_path') or 'niche_default'}"
+                if is_logo_only else None
+            )
+
+            # For logo_only niches (Parties / Culture / Concerts), reuse the single rendered logo-watermarked
+            # MP4 across attached pages that share the same logo — 5x faster & 512MB Render RAM safe!
+            if shared_logo_key and shared_logo_key in shared_logo_render_cache and Path(shared_logo_render_cache[shared_logo_key]).exists():
+                rendered_path = shared_logo_render_cache[shared_logo_key]
+            elif raw_input and Path(raw_input).exists():
                 rendered_path = self.generate_account_customized_reel(
                     raw_video_path=raw_input,
                     hook_text=per_account_hook,
@@ -317,6 +386,8 @@ class OctopusFanoutEngine:
                     account_index=idx,
                     highlight_word=reel.get("highlight_word")
                 )
+                if shared_logo_key and rendered_path and Path(rendered_path).exists():
+                    shared_logo_render_cache[shared_logo_key] = rendered_path
             else:
                 rendered_path = master_rendered or f"output/{reel_id}_{account['id']}.mp4"
 
@@ -326,9 +397,27 @@ class OctopusFanoutEngine:
 
             rendered_filename = Path(rendered_path).name
 
-            # Unique hook variant + transitional synonyms + dynamic CTA + unique hashtags
+            # Unique per-account caption with @{destination_account} CTA & niche hashtags
             if dance_packages and idx < len(dance_packages):
                 caption = dance_packages[idx]["full_caption"]
+            elif is_logo_only:
+                from processors.niche_plugin_base import get_niche_plugin
+                _plug = get_niche_plugin(acc_niche_key)
+                if _plug is not None:
+                    caption = _plug.build_caption(
+                        raw_caption=reel.get("caption") or reel.get("original_title") or "",
+                        source_username=reel.get("source_author") or reel.get("creator_credit") or "",
+                        account=account,
+                        template=acc_tpl,
+                    )
+                else:
+                    caption = AntiShadowbanEngine.mutate_caption(
+                        base_caption=reel["caption"] or reel["hook_text"],
+                        hook_headline=reel.get("hook_text", ""),
+                        account_handle=account["handle"],
+                        niche=account.get("niche", "clubbing"),
+                        account_index=idx,
+                    )
             else:
                 caption = AntiShadowbanEngine.mutate_caption(
                     base_caption=reel["caption"] or reel["hook_text"],

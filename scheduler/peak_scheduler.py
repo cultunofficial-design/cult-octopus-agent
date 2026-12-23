@@ -924,6 +924,7 @@ class PeakTimeScheduler:
         primary_rendered = ""
         primary_caption = ""
         primary_hook = ""
+        shared_logo_reel_cache: Dict[str, str] = {}
 
         for acc in eligible_accounts:
             acc_id = str(acc["id"])
@@ -944,7 +945,16 @@ class PeakTimeScheduler:
                 if is_post:
                     edit_res = plugin.process_carousel(slide_paths, acc, tpl, ctx)
                 else:
-                    edit_res = plugin.process_reel(slide_paths[0], acc, tpl, ctx)
+                    shared_key = (
+                        f"{niche_id}:{acc.get('logo_path') or 'niche_default'}"
+                        if getattr(plugin, "plugin_id", "") == "party_culture_logo" else None
+                    )
+                    if shared_key and shared_key in shared_logo_reel_cache and Path(shared_logo_reel_cache[shared_key]).exists():
+                        edit_res = {"success": True, "reel_path": shared_logo_reel_cache[shared_key]}
+                    else:
+                        edit_res = plugin.process_reel(slide_paths[0], acc, tpl, ctx)
+                        if shared_key and edit_res and edit_res.get("success") and edit_res.get("reel_path"):
+                            shared_logo_reel_cache[shared_key] = str(edit_res["reel_path"])
                 cap_res = plugin.build_caption(raw_caption, source_handle, acc, tpl)
                 final_caption = cap_res.get("caption") if isinstance(cap_res, dict) else str(cap_res or "")
             else:

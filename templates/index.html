@@ -1505,11 +1505,59 @@
                 </div>
               </div>
 
-              <!-- Section 3: Adaptive Video Fit & Format -->
-              <div class="bg-[#FAF8F5] border border-[#E8DCD1] rounded-md p-2 space-y-1">
+              <!-- Section 3: Logo Watermark Placement & Reel Fit -->
+              <div class="bg-[#FAF8F5] border border-[#E8DCD1] rounded-md p-2 space-y-1.5">
                 <div class="flex justify-between items-center">
-                  <span class="text-[10px] font-bold uppercase text-[#78716C] tracking-wider">3. Adaptive Video Fit & Format</span>
+                  <span class="text-[10px] font-bold uppercase text-[#78716C] tracking-wider">3. Logo Watermark &amp; Reel Format</span>
                   <span class="text-[9px] font-mono font-bold text-[#C86237]">1080x1920 (9:16 Canvas)</span>
+                </div>
+
+                <!-- Niche Logo Upload + Exact Placement Controls (Parties / Culture / Concerts) -->
+                <div class="bg-white border border-[#E8DCD1] rounded-md p-1.5 space-y-1.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <img id="podLogoPreviewImg" src="/api/niches/clubbing/logo" alt="Niche Logo"
+                        class="w-7 h-7 rounded bg-[#1C1917] object-contain p-0.5 border border-[#E8DCD1] shrink-0"
+                        onerror="this.style.opacity='0.3'">
+                      <div class="min-w-0">
+                        <div class="text-[10px] font-bold text-[#1C1917] truncate">Reel Logo Watermark</div>
+                        <div id="podLogoStatusLabel" class="text-[9px] text-[#78716C] truncate">Applied to all right-side accounts</div>
+                      </div>
+                    </div>
+                    <label class="px-2 py-1 bg-[#FAF3EC] hover:bg-[#F3E5D8] border border-[#E8D5C4] text-[#9E441B] text-[10px] font-bold rounded cursor-pointer whitespace-nowrap shrink-0 transition">
+                      📤 Upload PNG
+                      <input id="podLogoFileInput" type="file" accept="image/png,image/jpeg,image/webp" class="hidden" onchange="uploadCurrentPodLogo(this)">
+                    </label>
+                  </div>
+                  <div class="grid grid-cols-3 gap-1.5 text-[10px]">
+                    <div>
+                      <label class="block text-[9px] font-bold text-[#78716C] mb-0.5">Logo Place:</label>
+                      <select id="podLogoPositionSelect" class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded px-1.5 py-0.5 text-[10px] font-bold text-[#1C1917]">
+                        <option value="top_right">Top-Right</option>
+                        <option value="top_left">Top-Left</option>
+                        <option value="top_center">Top-Center</option>
+                        <option value="bottom_left">Bottom-Left</option>
+                        <option value="bottom_center">Bottom-Center</option>
+                        <option value="bottom_right">Bottom-Right</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="block text-[9px] font-bold text-[#78716C] mb-0.5">Logo Size:</label>
+                      <select id="podLogoSizeSelect" class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded px-1.5 py-0.5 text-[10px] font-bold text-[#1C1917]">
+                        <option value="small">Small</option>
+                        <option value="medium" selected>Medium</option>
+                        <option value="large">Large</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="block text-[9px] font-bold text-[#78716C] mb-0.5">Opacity:</label>
+                      <select id="podLogoOpacitySelect" class="w-full bg-[#FAF8F5] border border-[#E8DCD1] rounded px-1.5 py-0.5 text-[10px] font-bold text-[#1C1917]">
+                        <option value="0.70">70%</option>
+                        <option value="0.88" selected>88%</option>
+                        <option value="1.00">100%</option>
+                      </select>
+                    </div>
+                  </div>
                 </div>
 
                 <div class="grid grid-cols-2 gap-2 text-xs">
@@ -1532,9 +1580,9 @@
                 </div>
 
                 <div class="flex justify-between items-center pt-0.5 text-[10px]">
-                  <span class="text-[#78716C] font-semibold">Anti-Duplicate Protection:</span>
+                  <span class="text-[#78716C] font-semibold">Multi-Account Delivery:</span>
                   <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">
-                    ● Unique Binary Hash per Destination
+                    ● Meta Graph API 1-to-All Staggered
                   </span>
                 </div>
               </div>
@@ -5328,6 +5376,26 @@
       if (brandingSelect && cfg.branding_template) {
         brandingSelect.value = cfg.branding_template;
       }
+      const logoPosSelect = document.getElementById("podLogoPositionSelect");
+      if (logoPosSelect) logoPosSelect.value = cfg.logo_position || "top_right";
+      const logoSizeSelect = document.getElementById("podLogoSizeSelect");
+      if (logoSizeSelect) logoSizeSelect.value = cfg.logo_size || "medium";
+      const logoOpSelect = document.getElementById("podLogoOpacitySelect");
+      if (logoOpSelect) {
+        const opVal = Number(cfg.logo_opacity ?? 0.88);
+        logoOpSelect.value = opVal >= 0.95 ? "1.00" : (opVal <= 0.78 ? "0.70" : "0.88");
+      }
+      const logoPrevImg = document.getElementById("podLogoPreviewImg");
+      if (logoPrevImg) {
+        logoPrevImg.style.opacity = "1";
+        logoPrevImg.src = `/api/niches/${encodeURIComponent(n.id)}/logo?t=${Date.now()}`;
+      }
+      const logoLbl = document.getElementById("podLogoStatusLabel");
+      if (logoLbl) {
+        logoLbl.innerText = cluster.has_custom_logo
+          ? `Custom PNG saved in DB (${(cfg.logo_position || "top_right").replace("_", "-")})`
+          : `Using Cult logo (${(cfg.logo_position || "top_right").replace("_", "-")})`;
+      }
 
       // Update Column 2: Recent Broadcasts for Pod
       const recentContainer = document.getElementById("podRecentBroadcastsList");
@@ -5336,7 +5404,7 @@
           recentContainer.innerHTML = cluster.recent_broadcasts.slice(0, 5).map(b => `
             <div class="p-2 bg-white border border-[#E8DCD1] rounded-md flex justify-between items-center text-[11px]">
               <span class="font-bold text-[#1C1917] truncate max-w-[120px]">${b.handle}</span>
-              <span class="text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded font-bold">PUBLISHED</span>
+              <span class="text-[10px] ${b.status === 'PUBLISHED' ? 'text-emerald-700 bg-emerald-50' : 'text-rose-700 bg-rose-50'} px-1.5 py-0.5 rounded font-bold">${b.status || 'PUBLISHED'}</span>
             </div>
           `).join("");
         } else {
@@ -5347,35 +5415,49 @@
       // Update Column 3: Destination Accounts List
       const accountsContainer = document.getElementById("podAccountsList");
       if (cluster.accounts && cluster.accounts.length > 0) {
-        accountsContainer.innerHTML = cluster.accounts.map(a => `
-          <div class="p-2.5 bg-[#FAF8F5] border border-[#E8DCD1] rounded-md flex justify-between items-center hover:border-[#E8DCD1] transition">
-            <div class="flex items-center gap-2.5">
+        accountsContainer.innerHTML = cluster.accounts.map(a => {
+          const isMetaLive = Boolean(a.is_live || (a.has_token && a.ig_user_id));
+          const safeHandle = String(a.handle || "").replace(/'/g, "");
+          const safeIgId = String(a.ig_user_id || "").replace(/'/g, "");
+          return `
+          <div class="p-2.5 bg-[#FAF8F5] border border-[#E8DCD1] rounded-md flex justify-between items-center gap-2 hover:border-[#C86237]/40 transition">
+            <div class="flex items-center gap-2.5 min-w-0">
               <div class="w-8 h-8 rounded-full border border-[#E8DCD1] overflow-hidden flex-shrink-0 flex items-center justify-center font-bold text-xs text-white shadow-xs" style="background-color: ${a.brand_color || '#C86237'}">
                 ${a.profile_pic_url ? `
-                  <img src="${a.profile_pic_url}" alt="${a.handle}" class="w-full h-full object-cover rounded-full" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+                  <img src="${a.profile_pic_url}" alt="${safeHandle}" class="w-full h-full object-cover rounded-full" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
                   <span class="hidden w-full h-full rounded-full items-center justify-center">${a.avatar_initials || 'OC'}</span>
                 ` : `
                   <span>${a.avatar_initials || 'OC'}</span>
                 `}
               </div>
-              <div>
-                <div class="font-bold text-xs text-[#1C1917] flex items-center gap-1">
-                  <span>${a.handle}</span>
-                  <span class="text-blue-500 text-[10px]" title="Verified">✓</span>
+              <div class="min-w-0">
+                <div class="font-bold text-xs text-[#1C1917] flex items-center gap-1 truncate">
+                  <span class="truncate">${a.handle}</span>
+                  ${isMetaLive ? `<span class="text-blue-500 text-[10px]" title="Meta Graph API Connected">✓</span>` : ``}
                 </div>
-                <div class="text-[10px] text-[#78716C]">${a.display_name}</div>
+                <div class="text-[10px] text-[#78716C] truncate">${a.display_name}${a.ig_user_id ? ` · ID …${String(a.ig_user_id).slice(-5)}` : ` · No IG ID`}</div>
               </div>
             </div>
-            <div class="flex items-center gap-1.5">
-              <span class="px-2 py-0.5 rounded text-[10px] font-bold ${a.ig_user_id ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}">
-                ${a.ig_user_id ? '● Active' : 'Dry-Run'}
-              </span>
-              <button onclick="deleteAccount('${a.id}')" class="text-[11px] text-[#A8A29E] hover:text-rose-600 px-1">&times;</button>
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" onclick="updateAccountTokenPrompt('${a.id}', '${safeHandle}', '${safeIgId}')"
+                class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-white hover:bg-[#FAF3EC] border border-[#E8DCD1] text-[#9E441B] cursor-pointer"
+                title="Set or rotate Meta Graph API Token & IG User ID">🔑</button>
+              ${isMetaLive ? `
+                <button type="button" onclick="verifySingleAccountToken('${a.id}', '${safeHandle}')"
+                  class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 cursor-pointer"
+                  title="Verify live Meta Graph API token">● Live</button>
+              ` : `
+                <button type="button" onclick="updateAccountTokenPrompt('${a.id}', '${safeHandle}', '${safeIgId}')"
+                  class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 cursor-pointer"
+                  title="Click to attach Meta Graph API credentials">⚠️ Token</button>
+              `}
+              <button onclick="deleteAccount('${a.id}')" class="text-[11px] text-[#A8A29E] hover:text-rose-600 px-1 cursor-pointer">&times;</button>
             </div>
           </div>
-        `).join("");
+        `;
+        }).join("");
       } else {
-        accountsContainer.innerHTML = `<div class="p-4 text-center text-xs text-[#78716C] bg-[#FAF8F5] rounded-md border border-dashed border-[#E8DCD1]">No destination accounts connected yet. Click <b>+ Bulk Add</b> above to connect 10–20+ pages!</div>`;
+        accountsContainer.innerHTML = `<div class="p-4 text-center text-xs text-[#78716C] bg-[#FAF8F5] rounded-md border border-dashed border-[#E8DCD1]">No destination accounts connected yet. Click <b>+ Single</b>, <b>+ Bulk</b>, or <b>🚀 Meta</b> above to attach your Instagram pages!</div>`;
       }
     }
 
@@ -5485,9 +5567,10 @@
         body: JSON.stringify({ accounts })
       });
 
+      delete nicheClusterCache[currentNicheId];
       closeBulkAddAccountsModal();
       document.getElementById("bulkAccountsTextarea").value = "";
-      await selectNiche(currentNicheId);
+      await selectNiche(currentNicheId, true);
       await loadDashboard();
     }
 
@@ -5602,6 +5685,9 @@
       const verifiedBadge = document.getElementById("podVerifiedBadgeToggle")?.checked ?? true;
       const videoRatio = document.getElementById("podRatioSelect")?.value || "auto";
       const brandingTemplate = document.getElementById("podBrandingModeSelect")?.value || "dynamic";
+      const logoPosition = document.getElementById("podLogoPositionSelect")?.value || "top_right";
+      const logoSize = document.getElementById("podLogoSizeSelect")?.value || "medium";
+      const logoOpacity = parseFloat(document.getElementById("podLogoOpacitySelect")?.value || "0.88");
 
       const payload = {
         source_mode: currentPodSourceMode,
@@ -5616,7 +5702,10 @@
         include_attribution: includeAttribution,
         verified_badge: verifiedBadge,
         video_ratio: videoRatio,
-        branding_template: brandingTemplate
+        branding_template: brandingTemplate,
+        logo_position: logoPosition,
+        logo_size: logoSize,
+        logo_opacity: logoOpacity
       };
 
       if (saveBtn) {
@@ -5631,31 +5720,66 @@
           body: JSON.stringify(payload)
         });
         const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        delete nicheClusterCache[currentNicheId];
         
         if (statusBox && statusTitle && statusMsg) {
           statusBox.classList.remove("hidden");
+          statusBox.className = "p-1.5 px-2.5 bg-emerald-50 border border-emerald-200 rounded-md text-[11px] text-emerald-900 flex items-center justify-between gap-1.5 flex-shrink-0";
           if (statusIcon) {
             statusIcon.className = "text-emerald-600 font-bold text-sm";
             statusIcon.innerText = "✅";
           }
-          statusTitle.innerText = "Pod Automation Setup Saved!";
-          statusMsg.innerText = `Saved settings for [${currentCluster?.niche?.name || currentNicheId}] (Mode: ${currentPodSourceMode}, Auto-CTA: @{destination_account}, 9:16 layout).`;
+          statusTitle.innerText = "Pod Setup Saved!";
+          statusMsg.innerText = `Saved [${currentCluster?.niche?.name || currentNicheId}] (Logo: ${logoPosition.replace("_", "-")}, ${logoSize}, ${Math.round(logoOpacity * 100)}%).`;
         }
 
         if (saveBtn) {
           saveBtn.innerHTML = `<span>✅</span> Saved!`;
           setTimeout(() => {
             saveBtn.disabled = false;
-            saveBtn.innerHTML = `<span>💾</span> Save Pod Setup`;
+            saveBtn.innerHTML = `<span>💾</span> Save Setup`;
           }, 2000);
         }
       } catch (e) {
         alert("Error saving pod setup: " + e.message);
         if (saveBtn) {
           saveBtn.disabled = false;
-          saveBtn.innerHTML = `<span>💾</span> Save Pod Setup`;
+          saveBtn.innerHTML = `<span>💾</span> Save Setup`;
         }
       }
+    }
+
+    async function uploadCurrentPodLogo(inputEl) {
+      const file = inputEl?.files?.[0];
+      if (!file || !currentNicheId) return;
+      const lbl = document.getElementById("podLogoStatusLabel");
+      if (lbl) lbl.innerText = "Uploading logo to Neon DB...";
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const res = await fetch(`/api/niches/${encodeURIComponent(currentNicheId)}/logo`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ image_base64: reader.result })
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+          delete nicheClusterCache[currentNicheId];
+          const prev = document.getElementById("podLogoPreviewImg");
+          if (prev) {
+            prev.style.opacity = "1";
+            prev.src = data.logo_url || `/api/niches/${encodeURIComponent(currentNicheId)}/logo?t=${Date.now()}`;
+          }
+          if (lbl) lbl.innerText = "✅ Logo saved in Neon DB!";
+        } catch (err) {
+          if (lbl) lbl.innerText = "❌ Upload failed: " + err.message;
+          alert("Logo upload failed: " + err.message);
+        } finally {
+          inputEl.value = "";
+        }
+      };
+      reader.readAsDataURL(file);
     }
 
     async function runCurrentPodPipeline() {
@@ -5677,14 +5801,15 @@
       btn.disabled = true;
       btn.classList.add("opacity-50");
       statusBox.classList.remove("hidden");
+      statusBox.className = "p-1.5 px-2.5 bg-amber-50 border border-amber-200 rounded-md text-[11px] text-amber-900 flex items-center justify-between gap-1.5 flex-shrink-0";
       if (statusIcon) {
         statusIcon.className = "animate-spin text-[#C86237]";
         statusIcon.innerText = "🌀";
       }
 
       const sourceDesc = directUrl ? "direct URL" : (currentPodSourceMode === "all_sources" ? `all ${currentCluster?.total_sources || 0} tracked niche sources` : `@${selectedSource}`);
-      statusTitle.innerText = `Ingesting reel via ${sourceDesc}...`;
-      statusMsg.innerText = `Downloading stream, adapting AI caption with dynamic @{destination_account} CTA, and compositing 9:16 layout for ${currentCluster.total_accounts} pages...`;
+      statusTitle.innerText = `Running ${dryRun ? "Dry-Run" : "LIVE"} broadcast...`;
+      statusMsg.innerText = `Downloading via ${sourceDesc}, applying logo watermark & publishing to ${currentCluster?.total_accounts || 0} page(s)...`;
 
       try {
         const res = await fetch(`/api/niches/${currentNicheId}/run`, {
@@ -5701,24 +5826,63 @@
             dry_run: dryRun
           })
         });
-        const data = await res.json();
-        if (statusIcon) {
-          statusIcon.className = "text-emerald-600 font-bold";
-          statusIcon.innerText = "🚀";
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.detail || `HTTP ${res.status}`);
         }
-        statusTitle.innerText = "🚀 Multi-Account Broadcast Dispatched!";
-        statusMsg.innerText = data.message || "Your reel is rendering and publishing across all pages.";
+        const nid = currentNicheId;
+        const runId = data.run_id;
+        // Poll real backend run status until completed or failed
+        let polls = 0;
+        const pollTimer = setInterval(async () => {
+          polls += 1;
+          try {
+            const sr = await fetch(`/api/niches/${encodeURIComponent(nid)}/run-status`);
+            const sd = await sr.json();
+            const run = sd.run;
+            if (run && (!runId || run.run_id === runId)) {
+              if (run.state === "completed") {
+                clearInterval(pollTimer);
+                statusBox.className = "p-1.5 px-2.5 bg-emerald-50 border border-emerald-200 rounded-md text-[11px] text-emerald-900 flex items-center justify-between gap-1.5 flex-shrink-0";
+                if (statusIcon) { statusIcon.className = "text-emerald-600 font-bold"; statusIcon.innerText = "✅"; }
+                statusTitle.innerText = `Published ${run.successful_publishes}/${run.total_accounts}!`;
+                statusMsg.innerText = run.stage || "Broadcast finished.";
+                btn.disabled = false; btn.classList.remove("opacity-50");
+                delete nicheClusterCache[nid];
+                selectNiche(nid, true);
+                loadDashboard();
+                return;
+              }
+              if (run.state === "failed") {
+                clearInterval(pollTimer);
+                statusBox.className = "p-1.5 px-2.5 bg-rose-50 border border-rose-200 rounded-md text-[11px] text-rose-900 flex items-center justify-between gap-1.5 flex-shrink-0";
+                if (statusIcon) { statusIcon.className = "text-rose-600 font-bold"; statusIcon.innerText = "❌"; }
+                const firstErr = (run.details || []).find(d => !d.success)?.error || run.error || run.stage;
+                statusTitle.innerText = "Broadcast Failed";
+                statusMsg.innerText = firstErr || "Check Meta Graph API tokens & Activity logs.";
+                btn.disabled = false; btn.classList.remove("opacity-50");
+                delete nicheClusterCache[nid];
+                selectNiche(nid, true);
+                loadDashboard();
+                return;
+              }
+            }
+          } catch (_) {}
+          if (polls >= 35) {
+            clearInterval(pollTimer);
+            btn.disabled = false; btn.classList.remove("opacity-50");
+            delete nicheClusterCache[nid];
+            selectNiche(nid, true);
+          }
+        }, 3000);
       } catch (e) {
-        statusTitle.innerText = "Execution queued";
-        statusMsg.innerText = e.message || "Request sent to Octopus engine.";
-      }
-
-      setTimeout(() => {
+        statusBox.className = "p-1.5 px-2.5 bg-rose-50 border border-rose-200 rounded-md text-[11px] text-rose-900 flex items-center justify-between gap-1.5 flex-shrink-0";
+        if (statusIcon) { statusIcon.className = "text-rose-600 font-bold"; statusIcon.innerText = "❌"; }
+        statusTitle.innerText = "Cannot Start Broadcast";
+        statusMsg.innerText = e.message || "Request failed.";
         btn.disabled = false;
         btn.classList.remove("opacity-50");
-        selectNiche(currentNicheId);
-        loadDashboard();
-      }, 3500);
+      }
     }
 
     function renderAccountsTable(accounts) {
@@ -6480,13 +6644,34 @@
     }
 
     async function triggerScrapeNow(handle, category) {
-      alert(`⚡ Scraping latest reel from @${handle} and compositing template logo...`);
-      await fetch("/api/instagram/scrape-now", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ handle, category, auto_publish: true, dry_run: isDryRunMode() })
-      });
-      setTimeout(loadDashboard, 3500);
+      const box = document.getElementById("podApifyScrapeStatus");
+      if (box) {
+        box.className = "p-2 rounded-md text-[11px] font-semibold bg-[#FAF8F5] border border-[#E8DCD1] text-[#78716C] block";
+        box.innerText = `⏳ Scraping @${handle}, running [${category}] plugin branding & publishing...`;
+      }
+      try {
+        const res = await fetch("/api/instagram/scrape-now", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ handle, category, auto_publish: true, dry_run: isDryRunMode() })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.detail || `HTTP ${res.status}`);
+        }
+        if (box) {
+          box.className = "p-2 rounded-md text-[11px] font-semibold bg-emerald-50 border border-emerald-200 text-emerald-800 block";
+          box.innerText = `✅ ${data.message || `Queued @${handle} pipeline!`}`;
+        }
+        setTimeout(loadDashboard, 5000);
+      } catch (e) {
+        if (box) {
+          box.className = "p-2 rounded-md text-[11px] font-semibold bg-rose-50 border border-rose-200 text-rose-800 block";
+          box.innerText = `❌ Scrape & publish failed: ${e.message}`;
+        } else {
+          alert(`Scrape failed: ${e.message}`);
+        }
+      }
     }
 
     async function triggerDaemonCycle() {
@@ -7145,23 +7330,31 @@
     }
 
     async function updateAccountTokenPrompt(accountId, handle, currentIgId) {
-      const newToken = prompt(`Paste new Meta Graph API Access Token for ${handle}\n(Saves directly to database — zero .env edit needed):`);
+      let igId = String(currentIgId || "").trim();
+      if (!igId) {
+        const enteredId = prompt(`Enter Instagram Business Account ID (IG User ID) for ${handle}\n(e.g. 178414...):`);
+        if (enteredId === null) return;
+        igId = enteredId.trim();
+      }
+      const newToken = prompt(`Paste Meta Graph API Access Token for ${handle}\n(Encrypted & saved in Neon DB — zero .env edit needed):`);
       if (!newToken || !newToken.trim()) return;
       try {
         const res = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/token`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ access_token: newToken.trim(), ig_user_id: currentIgId || undefined })
+          body: JSON.stringify({ access_token: newToken.trim(), ig_user_id: igId || undefined })
         });
         const data = await res.json();
         if (!res.ok) {
           alert(`❌ Failed to update token: ${data.detail || res.statusText}`);
           return;
         }
+        Object.keys(nicheClusterCache).forEach(k => delete nicheClusterCache[k]);
         alert(data.token_verified
           ? `✅ ${data.message}`
           : `⚠️ ${data.message}`);
         loadDashboard();
+        if (currentNicheId) selectNiche(currentNicheId, true);
       } catch (err) {
         alert("❌ Network error updating token: " + err);
       }

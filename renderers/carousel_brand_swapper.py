@@ -1855,10 +1855,18 @@ class CarouselBrandSwapper:
                 pass
             return vi_local, found_corners
 
+        is_cloud_low_mem = bool(
+            os.getenv("RENDER")
+            or os.getenv("RENDER_SERVICE_ID")
+            or os.getenv("LOW_MEMORY_MODE", "").lower() in ("1", "true")
+        )
         if len(slide_paths) > 1:
-            n_inspect_workers = min(6, max(3, (os.cpu_count() or 4)), len(slide_paths) - 1)
-            with ThreadPoolExecutor(max_workers=n_inspect_workers) as inspect_pool:
-                sibling_outputs = list(inspect_pool.map(_inspect_sibling_slide, range(1, len(slide_paths))))
+            n_inspect_workers = 1 if is_cloud_low_mem else min(6, max(3, (os.cpu_count() or 4)), len(slide_paths) - 1)
+            if n_inspect_workers == 1:
+                sibling_outputs = [_inspect_sibling_slide(i) for i in range(1, len(slide_paths))]
+            else:
+                with ThreadPoolExecutor(max_workers=n_inspect_workers) as inspect_pool:
+                    sibling_outputs = list(inspect_pool.map(_inspect_sibling_slide, range(1, len(slide_paths))))
             for vi_local, found_corners in sibling_outputs:
                 vision_results.append(vi_local)
                 for c in found_corners:
@@ -2004,14 +2012,20 @@ class CarouselBrandSwapper:
                 "power_words": power_words,
             }
 
-        # Render Slide 1 first, then Slides 2..N (all 10–14+ slides) in parallel (up to 6 GIL-free CV workers)
+        # Render Slide 1 first, then Slides 2..N (sequential on 512MB Render containers; parallel on multi-core hosts)
         ordered_pairs = list(enumerate(kept_indices))
         slide_0_res = _transform_single_slide(ordered_pairs[0])
         rest_results: List[Dict[str, Any]] = []
         if len(ordered_pairs) > 1:
-            n_workers = min(6, max(3, (os.cpu_count() or 4)), len(ordered_pairs) - 1)
-            with ThreadPoolExecutor(max_workers=n_workers) as ex:
-                rest_results = list(ex.map(_transform_single_slide, ordered_pairs[1:]))
+            n_workers = 1 if is_cloud_low_mem else min(6, max(3, (os.cpu_count() or 4)), len(ordered_pairs) - 1)
+            if n_workers == 1:
+                import gc as _gc_loop
+                for pair in ordered_pairs[1:]:
+                    rest_results.append(_transform_single_slide(pair))
+                    _gc_loop.collect()
+            else:
+                with ThreadPoolExecutor(max_workers=n_workers) as ex:
+                    rest_results = list(ex.map(_transform_single_slide, ordered_pairs[1:]))
 
         final_slides = [slide_0_res] + rest_results
         pdf_path = None
@@ -2042,10 +2056,18 @@ class CarouselBrandSwapper:
     def export_swipeable_pdf_carousel(self, slide_image_paths: List[str], output_filename: str) -> Optional[Path]:
         """Exports branded carousel slides as a clean multi-page swipeable PDF document."""
         imgs = []
+        is_cloud_low_mem = bool(
+            os.getenv("RENDER")
+            or os.getenv("RENDER_SERVICE_ID")
+            or os.getenv("LOW_MEMORY_MODE", "").lower() in ("1", "true")
+        )
         try:
             for p in slide_image_paths:
                 if Path(p).exists():
-                    imgs.append(Image.open(p).convert("RGB"))
+                    im = Image.open(p).convert("RGB")
+                    if is_cloud_low_mem and max(im.size) > 960:
+                        im.thumbnail((720, 960), Image.Resampling.BILINEAR)
+                    imgs.append(im)
             if not imgs:
                 return None
             out_path = self.output_dir / output_filename

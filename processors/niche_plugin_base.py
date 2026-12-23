@@ -93,10 +93,15 @@ plugin_registry = NichePluginRegistry()
 
 def get_niche_plugin(niche_key: str) -> Optional[NichePluginBase]:
     """Resolves the registered Middle Layer plugin for a given niche_id or template_id."""
-    # Ensure flagship TechAINichePlugin is loaded lazily on first lookup
+    # Ensure flagship plugins are loaded lazily on first lookup
     if not plugin_registry.get_by_id("tech_ai_informative_cult"):
         try:
             import processors.tech_ai_plugin  # noqa: F401
+        except Exception:
+            pass
+    if not plugin_registry.get_by_id("party_culture_logo"):
+        try:
+            import processors.party_culture_plugin  # noqa: F401
         except Exception:
             pass
     return plugin_registry.get_for_niche(niche_key)

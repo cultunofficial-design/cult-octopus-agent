@@ -1,3 +1,4 @@
+import os
 import shutil
 import uuid
 import logging
@@ -175,7 +176,11 @@ class VideoCompositor:
         template: Optional[NicheTemplate] = None,
         template_id: Optional[str] = None,
         auto_crop_header: bool = True,
-        crop_box: Optional[Dict[str, int]] = None
+        crop_box: Optional[Dict[str, int]] = None,
+        logo_position: str = "top_right",
+        logo_size: str = "medium",
+        logo_opacity: float = 0.88,
+        logo_path_override: Optional[str] = None,
     ) -> Optional[str]:
         """
         Composites a raw video into a 1080x1920 Reel according to the niche's render profile:
@@ -219,9 +224,9 @@ class VideoCompositor:
         except Exception:
             pass
 
-        # 0. Active middle video extraction / bounds detection
+        # 0. Active middle video extraction / bounds detection (skip for clean full-screen logo_only party/concert reels)
         effective_crop = crop_box
-        if auto_crop_header and not effective_crop:
+        if auto_crop_header and not effective_crop and profile != "logo_only":
             try:
                 from processors.video_vision import VideoVisionInspector
                 bounds = VideoVisionInspector.detect_active_video_bounds(str(input_path))
@@ -261,6 +266,13 @@ class VideoCompositor:
 
             profile = getattr(template, "render_profile", "full_template")
             layout = getattr(template, "overlay_layout", "top_card_cult")
+            is_cloud_low_mem = bool(
+                os.getenv("RENDER")
+                or os.getenv("RENDER_SERVICE_ID")
+                or os.getenv("LOW_MEMORY_MODE", "").lower() in ("1", "true")
+            )
+            ff_threads = "2" if is_cloud_low_mem else "0"
+            hw_args = [] if is_cloud_low_mem else ["-hwaccel", "auto"]
             audio_args = ["-c:a", "aac", "-b:a", "192k"]
             common_tail = ["-pix_fmt", "yuv420p"] + audio_args + ["-movflags", "+faststart"] + self._vcodec_args()
 
@@ -272,6 +284,10 @@ class VideoCompositor:
                     hook_text=hook_text,
                     credit_handle=credit_handle,
                     template=template,
+                    logo_position=logo_position,
+                    logo_size=logo_size,
+                    logo_opacity=logo_opacity,
+                    logo_path_override=logo_path_override,
                 )
                 filter_complex = (
                     crop_prefix +
@@ -279,7 +295,7 @@ class VideoCompositor:
                     "[base][1:v]overlay=0:0:format=yuv420[outv]"
                 )
                 cmd = [
-                    "ffmpeg", "-y", "-hwaccel", "auto", "-threads", "0",
+                    "ffmpeg", "-y", *hw_args, "-threads", ff_threads,
                     "-i", str(input_path),
                     "-i", str(overlay_png),
                     "-filter_complex", filter_complex,
@@ -305,7 +321,7 @@ class VideoCompositor:
                     "[wv][1:v]overlay=0:0:format=yuv420[outv]"
                 )
                 cmd = [
-                    "ffmpeg", "-y", "-hwaccel", "auto", "-threads", "0",
+                    "ffmpeg", "-y", *hw_args, "-threads", ff_threads,
                     "-i", str(input_path),
                     "-i", str(overlay_png),
                     "-filter_complex", filter_complex,
@@ -413,7 +429,7 @@ class VideoCompositor:
                         )
 
                 cmd = [
-                    "ffmpeg", "-y", "-hwaccel", "auto", "-threads", "0",
+                    "ffmpeg", "-y", *hw_args, "-threads", ff_threads,
                     "-i", str(input_path),
                     "-i", str(overlay_png),
                     "-filter_complex", filter_complex,
@@ -421,7 +437,12 @@ class VideoCompositor:
                 ] + common_tail + [str(output_path)]
 
             logger.info(f"Running FFmpeg composition [{profile}/{layout}]: {output_filename}")
-            result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            import threading as _th
+            global _COMPOSITOR_FFMPEG_LOCK
+            if "_COMPOSITOR_FFMPEG_LOCK" not in globals():
+                _COMPOSITOR_FFMPEG_LOCK = _th.Lock()
+            with _COMPOSITOR_FFMPEG_LOCK:
+                result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=240)
             if result.returncode != 0:
                 logger.error(f"FFmpeg error: {result.stderr[-2000:]}")
                 return None

@@ -233,6 +233,7 @@ def init_octopus_db():
          WHERE id = 'ai_tech'
     """, (tech_auto_cfg,))
     cursor.execute("UPDATE niches SET plugin_id = 'girls_raw' WHERE id = 'girls_dance' AND (plugin_id IS NULL OR TRIM(plugin_id) = '')")
+    cursor.execute("UPDATE niches SET plugin_id = 'party_culture_logo' WHERE id IN ('clubbing', 'concerts') AND (plugin_id IS NULL OR TRIM(plugin_id) = '')")
     # Cost-optimized automation configs for Girls & Dance (raw passthrough), Parties (logo_only), and Concerts & Music (logo_only)
     for nid, auto_obj in [
         ("girls_dance", {
@@ -247,6 +248,9 @@ def init_octopus_db():
             "ingestion_engine": "apify_batched",
             "render_profile": "logo_only",
             "logo_watermark": True,
+            "logo_position": "top_right",
+            "logo_size": "medium",
+            "logo_opacity": 0.88,
             "vision_qa_enabled": False,
             "llm_cost_mode": "groq_free_hashtags",
             "max_hashtags": 5,
@@ -256,6 +260,9 @@ def init_octopus_db():
             "ingestion_engine": "apify_batched",
             "render_profile": "logo_only",
             "logo_watermark": True,
+            "logo_position": "top_right",
+            "logo_size": "medium",
+            "logo_opacity": 0.88,
             "vision_qa_enabled": False,
             "llm_cost_mode": "groq_free_hashtags",
             "max_hashtags": 5,
@@ -367,8 +374,12 @@ def add_or_update_account(account_data: Dict[str, Any]):
         data["niche_id"] = NICHE_MAP.get(raw_niche, raw_niche.replace(" ", "_").replace("'", "").replace("&", "").strip("_"))
 
     data.setdefault("ig_user_id", None)
-    raw_tok = data.get("access_token")
-    data["access_token"] = encrypt_secret(raw_tok) if raw_tok else None
+    raw_tok = str(data.get("access_token") or "").strip()
+    # Never overwrite an existing real Meta token with a masked preview ("EAAX****..." or "EAAX...xxxx")
+    if not raw_tok or "****" in raw_tok or "..." in raw_tok:
+        data["access_token"] = None
+    else:
+        data["access_token"] = encrypt_secret(raw_tok)
     raw_disp = str(data.get("display_name") or data.get("handle", "OC")).strip()
     words = [w for w in raw_disp.replace("@", "").replace("_", " ").replace(".", " ").split() if w]
     default_initials = ("".join(w[0] for w in words[:2]) or raw_disp[:2] or "OC").upper()
@@ -947,18 +958,94 @@ def get_niche_cluster(niche_id: str, allow_placeholders: bool = False) -> Dict[s
 def save_niche_automation_config(niche_id: str, config: Dict[str, Any]) -> Dict[str, Any]:
     conn = get_connection()
     cursor = conn.cursor()
-    cfg_json = json.dumps(config)
+    # Merge with existing automation_config so partial updates never wipe logo_position/logo_size/etc.
+    cursor.execute("SELECT automation_config FROM niches WHERE id = ?", (niche_id,))
+    row = cursor.fetchone()
+    existing: Dict[str, Any] = {}
+    if row and row["automation_config"]:
+        try:
+            existing = json.loads(row["automation_config"]) or {}
+        except Exception:
+            existing = {}
+    merged = {**existing, **{k: v for k, v in config.items() if v is not None}}
+    cfg_json = json.dumps(merged)
     cursor.execute("""
         UPDATE niches SET automation_config = ? WHERE id = ?
     """, (cfg_json, niche_id))
-    if "cta_template" in config and config["cta_template"]:
-        cursor.execute("UPDATE niches SET cta_text = ? WHERE id = ?", (config["cta_template"], niche_id))
-    if "custom_hashtags" in config and config["custom_hashtags"]:
-        cursor.execute("UPDATE niches SET default_hashtags = ? WHERE id = ?", (config["custom_hashtags"], niche_id))
+    if merged.get("cta_template"):
+        cursor.execute("UPDATE niches SET cta_text = ? WHERE id = ?", (merged["cta_template"], niche_id))
+    if merged.get("custom_hashtags"):
+        cursor.execute("UPDATE niches SET default_hashtags = ? WHERE id = ?", (merged["custom_hashtags"], niche_id))
     conn.commit()
     conn.close()
     invalidate_dashboard_cache()
-    return config
+    return merged
+
+
+def save_niche_logo_bytes(niche_id: str, image_bytes: bytes) -> str:
+    """
+    Persists a custom niche logo PNG both on disk (`assets/logos/niche_{niche_id}.png`) AND
+    as base64 in `system_settings` (Neon Postgres) so Render container restarts never lose it.
+    """
+    import base64 as _b64
+    import io as _io
+    import re as _re
+    from PIL import Image as _PILImage
+
+    clean_nid = _re.sub(r"[^a-zA-Z0-9_-]", "", str(niche_id or "clubbing")) or "clubbing"
+    with _PILImage.open(_io.BytesIO(image_bytes)) as im:
+        rgba = im.convert("RGBA")
+        if max(rgba.size) > 512:
+            rgba.thumbnail((512, 512), _PILImage.Resampling.LANCZOS)
+        buf = _io.BytesIO()
+        rgba.save(buf, format="PNG")
+        png_bytes = buf.getvalue()
+
+    dest_dir = settings.ASSETS_DIR / "logos"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / f"niche_{clean_nid}.png"
+    dest.write_bytes(png_bytes)
+
+    b64_str = _b64.b64encode(png_bytes).decode("ascii")
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT INTO system_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (f"niche_logo_b64:{clean_nid}", b64_str),
+    )
+    conn.commit()
+    conn.close()
+    invalidate_dashboard_cache()
+    return str(dest)
+
+
+def hydrate_niche_logo_path(niche_id: str) -> Optional[str]:
+    """Returns local path to a niche's uploaded logo PNG, auto-restoring from Neon DB if disk was reset."""
+    import base64 as _b64
+    import re as _re
+
+    clean_nid = _re.sub(r"[^a-zA-Z0-9_-]", "", str(niche_id or ""))
+    if not clean_nid:
+        return None
+    dest = settings.ASSETS_DIR / "logos" / f"niche_{clean_nid}.png"
+    if dest.exists() and dest.is_file() and dest.stat().st_size > 100:
+        return str(dest)
+    b64_val = ""
+    try:
+        conn = get_connection()
+        row = conn.execute("SELECT value FROM system_settings WHERE key = ?", (f"niche_logo_b64:{clean_nid}",)).fetchone()
+        conn.close()
+        b64_val = str(row["value"] or "") if row else ""
+    except Exception:
+        b64_val = ""
+    if b64_val:
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(_b64.b64decode(b64_val))
+            return str(dest)
+        except Exception:
+            pass
+    return None
 
 def bulk_add_accounts_to_niche(niche_id: str, accounts: List[Dict[str, Any]]) -> int:
     niche = get_niche_by_id(niche_id)

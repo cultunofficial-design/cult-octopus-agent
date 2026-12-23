@@ -957,9 +957,14 @@ class CardRenderer:
         meme_bar_h: int = 0,
         canvas_w: int = 1080,
         canvas_h: int = 1920,
+        logo_position: str = "top_right",
+        logo_size: str = "medium",
+        logo_opacity: float = 0.88,
+        logo_path_override: Optional[str] = None,
     ) -> Path:
         """
         Renders a transparent 1080x1920 overlay for the non-template render profiles:
+        - 'logo_only'     : clean full-screen video + crisp brand logo at exact chosen position
         - 'light_brand'   : corner handle chip + optional short hook near the top
         - 'concert_tag'   : lower-third 'ARTIST • CITY • VENUE' + filmer credit + corner handle
         - 'raw_watermark' : semi-transparent micro watermark only (no on-video text)
@@ -987,28 +992,74 @@ class CardRenderer:
             pass
 
         elif profile == "logo_only":
-            # Live concerts: clean full-screen video with ONLY the logo watermark
-            logo_path = self._find_logo_path(channel)
+            # Parties, Culture & Concerts: clean full-screen video with ONLY our brand logo at exact safe position
+            logo_path: Optional[Path] = None
+            if logo_path_override and Path(logo_path_override).exists():
+                logo_path = Path(logo_path_override)
+            if not logo_path:
+                logo_path = self._find_logo_path(channel)
+            if not logo_path:
+                # Fallback to niche-uploaded logo or Cult flagship logo so EVERY attached account gets our logo
+                niche_slug = (getattr(channel, "niche", "") or "").strip().lower().replace(" ", "_")
+                for fallback_cand in (
+                    self.assets_dir / "logos" / f"niche_{niche_slug}.png",
+                    self.assets_dir / "logos" / "niche_clubbing.png",
+                    self.assets_dir / "logos" / "logo_cult_badge.png",
+                    self.assets_dir / "logo_cult_badge.png",
+                    self.assets_dir / "logo.png",
+                ):
+                    if fallback_cand.exists() and fallback_cand.is_file():
+                        logo_path = fallback_cand
+                        break
+
+            size_map = {"small": 88, "medium": 128, "large": 172}
+            max_px = size_map.get(str(logo_size or "medium").strip().lower(), 128)
+            opacity = max(0.35, min(1.0, float(logo_opacity if logo_opacity is not None else 0.88)))
+            pos = str(logo_position or "top_right").strip().lower()
+
             logo_placed = False
             if logo_path and logo_path.exists():
                 try:
                     logo_img = Image.open(logo_path).convert("RGBA")
-                    # Maintain aspect ratio, max 64x64
-                    logo_img.thumbnail((64, 64), Image.Resampling.LANCZOS)
-                    # Apply subtle opacity (85%) for clean watermark look
-                    r, g, b, a = logo_img.split()
-                    a = a.point(lambda p: int(p * 0.85))
-                    logo_img.putalpha(a)
-                    # Paste with a soft subtle circular shadow behind for contrast
-                    lx, ly = 52, self.SAFE_TOP
-                    draw.ellipse([lx - 4, ly - 4, lx + logo_img.width + 4, ly + logo_img.height + 4], fill=(0, 0, 0, 90))
-                    img.paste(logo_img, (lx, ly), logo_img)
+                    logo_img.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+                    lw, lh = logo_img.size
+
+                    # Compute exact Instagram 9:16 UI-safe coordinates
+                    margin_x = 52
+                    top_y = max(self.SAFE_TOP, 135)
+                    bot_y = min(self.SAFE_BOTTOM - lh - 40, canvas_h - lh - 340)
+                    right_x = canvas_w - lw - margin_x
+                    center_x = (canvas_w - lw) // 2
+
+                    coords_map = {
+                        "top_left": (margin_x, top_y),
+                        "top_center": (center_x, top_y),
+                        "top_right": (right_x, top_y),
+                        "bottom_left": (margin_x, bot_y),
+                        "bottom_center": (center_x, bot_y),
+                        "bottom_right": (min(right_x, canvas_w - lw - 135), bot_y),  # clears IG right action rail
+                    }
+                    lx, ly = coords_map.get(pos, (right_x, top_y))
+
+                    # Soft dark drop-shadow behind logo alpha for contrast on bright/neon club lights
+                    _, _, _, orig_a = logo_img.split()
+                    shadow_a = orig_a.point(lambda p: int(p * 0.45 * opacity)).filter(ImageFilter.GaussianBlur(radius=6))
+                    shadow_layer = Image.new("RGBA", (lw, lh), (0, 0, 0, 0))
+                    shadow_layer.putalpha(shadow_a)
+                    img.alpha_composite(shadow_layer, (lx + 2, ly + 4))
+
+                    # Apply exact configured opacity to logo
+                    if opacity < 0.99:
+                        r, g, b, a = logo_img.split()
+                        a = a.point(lambda p: int(p * opacity))
+                        logo_img = Image.merge("RGBA", (r, g, b, a))
+                    img.alpha_composite(logo_img, (lx, ly))
                     logo_placed = True
                 except Exception as e:
                     logger.warning(f"Could not load logo image for logo_only overlay: {e}")
 
             if not logo_placed:
-                # Minimalist watermark logo badge fallback
+                # Minimalist watermark badge fallback if no logo asset is on disk
                 handle_chip(52, self.SAFE_TOP, alpha=130)
 
         elif profile == "light_brand":

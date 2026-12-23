@@ -10,7 +10,9 @@ import base64
 import io
 import json
 import logging
+import os
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -22,6 +24,7 @@ from PIL import Image
 from config import settings
 
 logger = logging.getLogger("SlideVisionArchitect")
+_OCR_LOCK = threading.Lock()
 
 # Process-level Gemini circuit breaker state
 _GEMINI_DISABLED = False
@@ -181,7 +184,7 @@ def detect_local_promo_outro_card(rgb: np.ndarray) -> Tuple[bool, str]:
 
 
 def ocr_image_optional(img_arr: np.ndarray) -> str:
-    """Runs optional local pytesseract OCR if installed (auto-discovering Windows Tesseract path), fixing 'Al' -> 'AI'."""
+    """Runs optional local pytesseract OCR if installed (serialized + downscaled + OMP_THREAD_LIMIT=1 for 512MB RAM safety), fixing 'Al' -> 'AI'."""
     try:
         import shutil as _shutil
         import pytesseract
@@ -194,7 +197,12 @@ def ocr_image_optional(img_arr: np.ndarray) -> str:
                 if Path(cand).exists():
                     pytesseract.pytesseract.tesseract_cmd = cand
                     break
-        txt = pytesseract.image_to_string(img_arr, config="--psm 6") or ""
+        os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+        pil_im = Image.fromarray(img_arr)
+        if max(pil_im.size) > 900:
+            pil_im.thumbnail((900, 900), Image.Resampling.BILINEAR)
+        with _OCR_LOCK:
+            txt = pytesseract.image_to_string(pil_im, config="--psm 6") or ""
         return re.sub(r"\bAl\b", "AI", txt).strip()
     except Exception:
         return ""

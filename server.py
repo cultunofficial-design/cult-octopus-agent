@@ -1,13 +1,16 @@
 import os
 import hmac
 import json
+import time
 import uuid
 import logging
+import threading
 import requests
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Dict, List, Any
 from fastapi import FastAPI, BackgroundTasks, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -109,6 +112,8 @@ async def dashboard_api_key_guard(request: Request, call_next):
     if request.method == "OPTIONS" or not path.startswith("/api/"):
         return await call_next(request)
     if path.startswith("/api/webhook/") or path == "/api/auth/meta/callback":
+        return await call_next(request)
+    if request.method == "GET" and path.startswith("/api/niches/") and path.endswith("/logo"):
         return await call_next(request)
 
     supplied = (request.headers.get("x-octopus-key") or "").strip()
@@ -282,6 +287,14 @@ class PodAutomationConfigRequest(BaseModel):
     verified_badge: Optional[bool] = True
     video_ratio: Optional[str] = "auto"
     branding_template: Optional[str] = "dynamic"
+    logo_watermark: Optional[bool] = None
+    logo_position: Optional[str] = None
+    logo_size: Optional[str] = None
+    logo_opacity: Optional[float] = None
+
+
+class NicheLogoUploadRequest(BaseModel):
+    image_base64: str
 
 class RunNicheRequest(BaseModel):
     source_handle: Optional[str] = None
@@ -369,20 +382,105 @@ def remove_niche(niche_id: str):
     delete_niche(niche_id)
     return {"status": "success"}
 
+_POD_RUN_STATUS: Dict[str, Dict[str, Any]] = {}
+
+
 @app.get("/api/niches/{niche_id}/cluster")
 def get_cluster(niche_id: str, include_all: bool = False):
-    cluster = get_niche_cluster(niche_id, allow_placeholders=include_all)
-    # Mask raw Meta access tokens before returning over HTTP (keep >20 chars so Connected badge stays accurate)
-    for acc in cluster.get("accounts") or []:
-        raw_tok = str(acc.get("access_token") or "").strip()
+    from storage.db import hydrate_niche_logo_path
+    raw_cluster = get_niche_cluster(niche_id, allow_placeholders=include_all)
+    # CRITICAL: Never mutate cached dicts returned by get_niche_cluster() in-place,
+    # otherwise background publishers read masked "EAAX****..." tokens from cache and fail Meta Code 190!
+    safe_accounts = []
+    for acc in raw_cluster.get("accounts") or []:
+        acc_copy = dict(acc)
+        raw_tok = str(acc_copy.get("access_token") or "").strip()
+        has_token = bool(
+            len(raw_tok) > 20
+            and "****" not in raw_tok
+            and "..." not in raw_tok
+            and acc_copy.get("ig_user_id")
+            and len(str(acc_copy["ig_user_id"]).strip()) > 3
+        )
+        acc_copy["has_token"] = has_token
+        acc_copy["is_live"] = has_token and acc_copy.get("is_active", 1) == 1
         if len(raw_tok) > 14 and "****" not in raw_tok:
-            acc["access_token"] = f"{raw_tok[:8]}****************{raw_tok[-6:]}"
-    return cluster
+            acc_copy["token_preview"] = f"{raw_tok[:8]}...{raw_tok[-6:]}"
+            acc_copy["access_token"] = f"{raw_tok[:8]}****************{raw_tok[-6:]}"
+        else:
+            acc_copy["token_preview"] = ""
+        safe_accounts.append(acc_copy)
+
+    custom_logo = hydrate_niche_logo_path(niche_id)
+    out = dict(raw_cluster)
+    out["accounts"] = safe_accounts
+    out["has_custom_logo"] = bool(custom_logo)
+    out["logo_url"] = f"/api/niches/{niche_id}/logo"
+    out["latest_run_status"] = _POD_RUN_STATUS.get(niche_id)
+    return out
+
+
+@app.get("/api/niches/{niche_id}/logo")
+def get_niche_logo_file(niche_id: str):
+    """Serves the niche's custom uploaded logo PNG (auto-hydrated from Neon DB) or Cult default badge."""
+    from storage.db import hydrate_niche_logo_path
+    logo_path = hydrate_niche_logo_path(niche_id)
+    if logo_path and Path(logo_path).exists():
+        return FileResponse(logo_path, media_type="image/png", headers={"Cache-Control": "no-cache"})
+    for fallback in (
+        settings.ASSETS_DIR / "logos" / "logo_cult_badge.png",
+        settings.ASSETS_DIR / "logo_cult_badge.png",
+        settings.ASSETS_DIR / "logo.png",
+    ):
+        if fallback.exists():
+            return FileResponse(str(fallback), media_type="image/png", headers={"Cache-Control": "no-cache"})
+    raise HTTPException(status_code=404, detail="No logo found for this niche")
+
+
+@app.post("/api/niches/{niche_id}/logo")
+def upload_niche_logo(niche_id: str, req: NicheLogoUploadRequest):
+    """Uploads and persists a PNG/JPG/WebP logo for a niche (saved to disk + Neon Postgres)."""
+    import base64 as _b64
+    from storage.db import save_niche_logo_bytes
+
+    raw_b64 = (req.image_base64 or "").strip()
+    if "," in raw_b64 and raw_b64.lower().startswith("data:"):
+        raw_b64 = raw_b64.split(",", 1)[1]
+    if not raw_b64:
+        raise HTTPException(status_code=400, detail="Empty logo payload.")
+    try:
+        img_bytes = _b64.b64decode(raw_b64)
+        if len(img_bytes) > 5 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Logo image must be under 5 MB.")
+        saved_path = save_niche_logo_bytes(niche_id, img_bytes)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid image upload: {exc}")
+
+    return {
+        "status": "success",
+        "niche_id": niche_id,
+        "logo_path": saved_path,
+        "logo_url": f"/api/niches/{niche_id}/logo?t={int(time.time())}",
+        "message": f"Uploaded & persisted logo for [{niche_id}] in database!",
+    }
+
+
+@app.get("/api/niches/{niche_id}/run-status")
+def get_niche_run_status(niche_id: str):
+    return {"status": "success", "niche_id": niche_id, "run": _POD_RUN_STATUS.get(niche_id)}
+
 
 @app.post("/api/niches/{niche_id}/accounts/bulk")
 def bulk_add_niche_accounts(niche_id: str, req: BulkNicheAccountsRequest):
     count = bulk_add_accounts_to_niche(niche_id, req.accounts)
-    return {"status": "success", "count": count, "message": f"Added {count} accounts to niche {niche_id}"}
+    try:
+        swarm_coordinator.refresh_agents()
+        get_peak_scheduler().ensure_niche_armed(niche_id, trigger_immediate_harvest=False)
+    except Exception as e:
+        logger.warning(f"Auto-arm on bulk accounts skipped: {e}")
+    return {"status": "success", "count": count, "message": f"Added {count} account(s) to niche {niche_id}"}
 
 @app.post("/api/niches/{niche_id}/sources/bulk")
 def bulk_add_niche_sources(niche_id: str, req: BulkNicheSourcesRequest):
@@ -418,29 +516,81 @@ def update_niche_automation_config(niche_id: str, req: PodAutomationConfigReques
 def run_niche_pipeline(niche_id: str, req: RunNicheRequest, background_tasks: BackgroundTasks):
     cluster = get_niche_cluster(niche_id)
     sources = cluster.get("sources", [])
+    accounts = cluster.get("accounts", [])
+    if not accounts:
+        raise HTTPException(status_code=400, detail=f"No destination accounts attached to niche [{niche_id}]. Add pages on the right panel first.")
     if not sources and not req.source_handle and not req.direct_url:
         raise HTTPException(status_code=400, detail="No source handles or direct URL configured for this niche.")
 
     target_source = req.source_handle or (sources[0]["source_value"] if sources else None)
+    run_id = f"run_{niche_id}_{uuid.uuid4().hex[:6]}"
+    _POD_RUN_STATUS[niche_id] = {
+        "run_id": run_id,
+        "state": "running",
+        "stage": "Downloading source reel & applying niche logo/branding...",
+        "total_accounts": len(accounts),
+        "successful_publishes": 0,
+        "failed_accounts": 0,
+        "dry_run": bool(req.dry_run),
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "details": [],
+        "error": None,
+    }
 
     def worker():
-        fanout_engine.broadcast_source_reel_to_niche_pages(
-            source_handle=target_source,
-            niche_id=niche_id,
-            dry_run=req.dry_run,
-            source_mode=req.source_mode or "all_sources",
-            direct_url=req.direct_url,
-            custom_headline=req.custom_headline,
-            cta_template=req.cta_template,
-            ai_caption_mode=req.ai_caption_mode or "smart_adapt",
-            hook_style=req.hook_style or "curiosity"
-        )
+        try:
+            res = fanout_engine.broadcast_source_reel_to_niche_pages(
+                source_handle=target_source,
+                niche_id=niche_id,
+                dry_run=req.dry_run,
+                source_mode=req.source_mode or "all_sources",
+                direct_url=req.direct_url,
+                custom_headline=req.custom_headline,
+                cta_template=req.cta_template,
+                ai_caption_mode=req.ai_caption_mode or "smart_adapt",
+                hook_style=req.hook_style or "curiosity",
+            )
+            details = res.get("details") or []
+            ok_n = int(res.get("successful_publishes") or 0)
+            fail_n = sum(1 for d in details if not d.get("success"))
+            _POD_RUN_STATUS[niche_id] = {
+                "run_id": run_id,
+                "state": "completed" if res.get("success") and ok_n > 0 else "failed",
+                "stage": (
+                    f"Published to {ok_n}/{res.get('total_accounts', len(accounts))} account(s)"
+                    if ok_n > 0
+                    else (res.get("error") or "Publishing failed — check per-account Meta tokens")
+                ),
+                "total_accounts": res.get("total_accounts", len(accounts)),
+                "successful_publishes": ok_n,
+                "failed_accounts": fail_n,
+                "dry_run": bool(req.dry_run),
+                "finished_at": datetime.now(timezone.utc).isoformat(),
+                "details": details,
+                "error": res.get("error"),
+            }
+        except Exception as exc:
+            logger.error(f"Niche pipeline run [{niche_id}] failed: {exc}", exc_info=True)
+            _POD_RUN_STATUS[niche_id] = {
+                "run_id": run_id,
+                "state": "failed",
+                "stage": f"Pipeline error: {exc}",
+                "total_accounts": len(accounts),
+                "successful_publishes": 0,
+                "failed_accounts": len(accounts),
+                "dry_run": bool(req.dry_run),
+                "finished_at": datetime.now(timezone.utc).isoformat(),
+                "details": [],
+                "error": str(exc),
+            }
 
     background_tasks.add_task(worker)
     mode_text = "direct URL" if req.direct_url else (f"all {len(sources)} niche sources" if req.source_mode == "all_sources" else f"source @{target_source}")
     return {
         "status": "queued",
-        "message": f"Started 1-to-All pipeline for [{niche_id}]: ingesting via {mode_text} and broadcasting to {cluster['total_accounts']} destination pages!"
+        "run_id": run_id,
+        "total_accounts": len(accounts),
+        "message": f"Started 1-to-All pipeline for [{niche_id}]: ingesting via {mode_text} and broadcasting to {len(accounts)} destination page(s)!",
     }
 @app.get("/api/stats")
 def get_stats():
@@ -511,7 +661,13 @@ def get_analytics_history(
 def list_accounts(niche: Optional[str] = None, search: Optional[str] = None):
     accounts = get_all_accounts(active_only=False)
     if niche and niche != "all":
-        accounts = [a for a in accounts if a["niche"].lower() == niche.lower() or niche.lower() in a["niche"].lower()]
+        nl = niche.strip().lower()
+        accounts = [
+            a for a in accounts
+            if (a.get("niche_id") or "").strip().lower() == nl
+            or (a.get("niche") or "").strip().lower() == nl
+            or nl in (a.get("niche") or "").strip().lower()
+        ]
     if search:
         s = search.lower()
         accounts = [a for a in accounts if s in a["handle"].lower() or s in a["display_name"].lower()]
@@ -615,11 +771,14 @@ def rotate_system_user_token_endpoint(body: Dict[str, Any]):
 @app.post("/api/accounts")
 def create_account(acc: AccountRequest):
     data = acc.dict()
-    # Preserve existing DB access_token if UI sends back masked placeholder ("EAAX****...")
-    if data.get("access_token") and "****" in str(data["access_token"]):
+    # Preserve existing DB access_token if UI sends back masked placeholder ("EAAX****..." / "EAAX...xxxx") or empty string
+    raw_in_tok = str(data.get("access_token") or "").strip()
+    if (not raw_in_tok) or ("****" in raw_in_tok) or ("..." in raw_in_tok):
         existing = get_account_by_id(data["id"])
         if existing and existing.get("access_token"):
             data["access_token"] = existing["access_token"]
+        else:
+            data["access_token"] = ""
     target_niche_id = (data.get("niche_id") or data.get("niche") or "ai_tech").strip()
     # If connecting to a brand-new custom niche from the modal, auto-create the niche record
     if target_niche_id and not get_niche_by_id(target_niche_id):
