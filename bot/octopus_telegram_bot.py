@@ -1381,8 +1381,8 @@ class OctopusTelegramBot:
                     notify_throttled(force=True)
             return pub_res
 
-        # Execute staggered multi-account fanout across accounts
-        worker_threads = min(10, total_accounts_count or 1)
+        # Execute staggered multi-account fanout across accounts (supports 20+ overlapping staggered pages)
+        worker_threads = min(25, total_accounts_count or 1)
         with ThreadPoolExecutor(max_workers=worker_threads) as executor:
             futs = [executor.submit(_publish_worker, idx, acc) for idx, acc in enumerate(target_accs)]
             for fut in as_completed(futs):

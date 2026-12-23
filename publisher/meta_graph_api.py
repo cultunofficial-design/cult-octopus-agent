@@ -517,7 +517,7 @@ class MetaReelsPublisher:
             raise RuntimeError(f"Failed to initialize container: {data}")
         return data["id"]
 
-    def _wait_until_ready(self, container_id: str, max_retries: int = 75, delay_seconds: float = 1.5, on_progress: Optional[Callable[[str], None]] = None) -> None:
+    def _wait_until_ready(self, container_id: str, max_retries: int = 85, delay_seconds: float = 1.0, on_progress: Optional[Callable[[str], None]] = None) -> None:
         url = f"{self.base_url}/{container_id}"
         params = {
             "fields": "status_code,status",
@@ -538,7 +538,7 @@ class MetaReelsPublisher:
             except requests.RequestException as req_err:
                 logger.warning(f"Status check network glitch on attempt {attempt + 1}: {req_err}")
 
-            sleep_time = delay_seconds if attempt < 15 else (2.5 if attempt < 35 else 4.0)
+            sleep_time = delay_seconds if attempt < 20 else (2.0 if attempt < 45 else 3.5)
             time.sleep(sleep_time)
         raise TimeoutError(f"Container {container_id} timed out while processing after {max_retries} attempts.")
 
@@ -548,7 +548,7 @@ class MetaReelsPublisher:
             "creation_id": container_id,
             "access_token": self.access_token
         }
-        res = requests.post(url, data=payload, timeout=30)
+        res = self._http_post(url, data=payload, timeout=30)
         data = res.json()
         if "id" not in data:
             raise RuntimeError(f"Failed to publish container: {data}")

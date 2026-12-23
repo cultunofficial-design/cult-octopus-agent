@@ -112,15 +112,20 @@ def get_best_vcodec_args() -> List[str]:
         or os.getenv("LOW_MEMORY_MODE", "").lower() in ("1", "true")
     )
     if is_low_mem:
-        logger.info("VideoCompositor: Cloud fast low-memory CPU libx264 profile activated (ultrafast, threads=2)")
+        logger.info("VideoCompositor: Cloud maximum-quality low-memory libx264 profile activated (superfast, crf=17, High@L4.1, 8.5Mbps)")
         _DETECTED_VCODEC_ARGS = [
-            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20",
-            "-maxrate", "4500k", "-bufsize", "4500k",
-            "-x264-params", "rc-lookahead=5:sync-lookahead=0:threads=2",
+            "-c:v", "libx264", "-preset", "superfast", "-crf", "17",
+            "-profile:v", "high", "-level", "4.1",
+            "-maxrate", "8500k", "-bufsize", "17000k",
+            "-x264-params", "rc-lookahead=10:sync-lookahead=0:threads=2",
         ]
     else:
-        logger.info("VideoCompositor: Hardware acceleration not found, using CPU libx264")
-        _DETECTED_VCODEC_ARGS = ["-c:v", "libx264", "-preset", "fast", "-crf", "19", "-maxrate", "5000k", "-bufsize", "10000k"]
+        logger.info("VideoCompositor: Maximum-quality CPU libx264 profile activated (fast, crf=16, High@L4.1, 10Mbps)")
+        _DETECTED_VCODEC_ARGS = [
+            "-c:v", "libx264", "-preset", "fast", "-crf", "16",
+            "-profile:v", "high", "-level", "4.1",
+            "-maxrate", "10000k", "-bufsize", "20000k",
+        ]
     return list(_DETECTED_VCODEC_ARGS)
 
 
@@ -140,14 +145,14 @@ class VideoCompositor:
         ar = vid_w / max(1, vid_h)
         if NATIVE_VERTICAL_AR[0] <= ar <= NATIVE_VERTICAL_AR[1]:
             return (
-                f"[{src}]scale={CANVAS_W}:{CANVAS_H}:force_original_aspect_ratio=increase,"
+                f"[{src}]scale={CANVAS_W}:{CANVAS_H}:force_original_aspect_ratio=increase:flags=lanczos,"
                 f"crop={CANVAS_W}:{CANVAS_H},setsar=1[{out}]"
             )
         return (
             f"[{src}]split=2[fb_a][fb_b];"
-            f"[fb_a]scale={CANVAS_W}:{CANVAS_H}:force_original_aspect_ratio=increase,"
+            f"[fb_a]scale={CANVAS_W}:{CANVAS_H}:force_original_aspect_ratio=increase:flags=lanczos,"
             f"crop={CANVAS_W}:{CANVAS_H},boxblur=24:2,eq=brightness=-0.08[fb_bg];"
-            f"[fb_b]scale={CANVAS_W}:{CANVAS_H}:force_original_aspect_ratio=decrease,setsar=1[fb_fg];"
+            f"[fb_b]scale={CANVAS_W}:{CANVAS_H}:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1[fb_fg];"
             f"[fb_bg][fb_fg]overlay=(W-w)/2:(H-h)/2[{out}]"
         )
 
@@ -283,7 +288,7 @@ class VideoCompositor:
                 audio_is_aac = (ap.returncode == 0 and ap.stdout.strip().lower() == "aac")
             except Exception:
                 audio_is_aac = False
-            audio_args = ["-c:a", "copy"] if audio_is_aac else ["-c:a", "aac", "-b:a", "192k"]
+            audio_args = ["-c:a", "copy"] if audio_is_aac else ["-c:a", "aac", "-b:a", "256k"]
             common_tail = ["-pix_fmt", "yuv420p"] + audio_args + ["-movflags", "+faststart"] + self._vcodec_args()
 
             if profile in ("light_brand", "concert_tag", "raw_watermark", "logo_only", "raw_full_bleed"):
