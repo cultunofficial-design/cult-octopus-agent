@@ -89,7 +89,7 @@ class ContentHarvester:
             return None
 
         ydl_opts = {
-            "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best",
+            "format": "bestvideo[vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best",
             "outtmpl": out_template,
             "quiet": True,
             "no_warnings": True,
@@ -155,7 +155,7 @@ class ContentHarvester:
         out_tmpl = str(slide_dir / f"{cid}_slide_%(playlist_index|01)02d.%(ext)s")
 
         base_opts = {
-            "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bv*+ba/b[ext=mp4]/b",
+            "format": "bestvideo[vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/bv*+ba/b[ext=mp4]/b",
             "outtmpl": out_tmpl,
             "ignoreerrors": True,
             "merge_output_format": "mp4",

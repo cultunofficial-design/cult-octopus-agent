@@ -1174,7 +1174,11 @@ class OctopusTelegramBot:
                             "output_filename": f"{task_id}_{acc['id']}.mp4",
                         },
                     )
-                    out_mp4 = p_res.get("reel_path") or str(dl["filepath"])
+                    out_mp4 = p_res.get("reel_path")
+                    if not out_mp4 or not Path(out_mp4).exists():
+                        raise RuntimeError(
+                            f"FFmpeg video render failed or timed out for {acc.get('handle') or acc['id']} (refusing to publish raw unedited stream)."
+                        )
                     rendered_paths[acc["id"]] = out_mp4
                     if not has_custom_acc_logo and Path(out_mp4).exists():
                         shared_logo_render = out_mp4

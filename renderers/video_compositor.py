@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import uuid
@@ -277,18 +278,55 @@ class VideoCompositor:
             )
             ff_threads = "2" if is_cloud_low_mem else "0"
             hw_args = [] if is_cloud_low_mem else ["-hwaccel", "auto"]
-            # Stream-copy AAC audio on cloud containers (0% CPU, 100% lossless original audio)
-            audio_is_aac = False
+            # Stream-copy audio ONLY when already Instagram-compliant AAC-LC (re-encode HE-AAC/Opus to AAC-LC 48kHz stereo!)
+            audio_is_aac_lc = False
             try:
                 ap = subprocess.run(
-                    ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name", "-of", "default=noprint_wrappers=1:nokey=1", str(input_path)],
+                    [
+                        "ffprobe", "-v", "error", "-select_streams", "a:0",
+                        "-show_entries", "stream=codec_name,profile,sample_rate,channels",
+                        "-of", "json", str(input_path),
+                    ],
                     capture_output=True, text=True, timeout=5,
                 )
-                audio_is_aac = (ap.returncode == 0 and ap.stdout.strip().lower() == "aac")
+                if ap.returncode == 0 and ap.stdout.strip():
+                    astreams = json.loads(ap.stdout).get("streams") or []
+                    if astreams:
+                        a0 = astreams[0]
+                        audio_is_aac_lc = (
+                            str(a0.get("codec_name", "")).lower() == "aac"
+                            and str(a0.get("profile", "")).upper() == "LC"
+                            and int(a0.get("channels") or 2) <= 2
+                        )
             except Exception:
-                audio_is_aac = False
-            audio_args = ["-c:a", "copy"] if audio_is_aac else ["-c:a", "aac", "-b:a", "256k"]
-            common_tail = ["-pix_fmt", "yuv420p"] + audio_args + ["-movflags", "+faststart"] + self._vcodec_args()
+                audio_is_aac_lc = False
+            audio_args = ["-c:a", "copy"] if audio_is_aac_lc else ["-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k"]
+
+            # On cloud low-CPU containers, cap >35fps (e.g. 60fps) sources to smooth 30fps CFR
+            # (cuts 60fps render time in HALF and guarantees strict Instagram Reels compatibility!)
+            fps_args: List[str] = []
+            if is_cloud_low_mem:
+                try:
+                    fp = subprocess.run(
+                        [
+                            "ffprobe", "-v", "error", "-select_streams", "v:0",
+                            "-show_entries", "stream=avg_frame_rate,r_frame_rate",
+                            "-of", "json", str(input_path),
+                        ],
+                        capture_output=True, text=True, timeout=5,
+                    )
+                    if fp.returncode == 0 and fp.stdout.strip():
+                        vstreams = json.loads(fp.stdout).get("streams") or []
+                        if vstreams:
+                            fr_str = str(vstreams[0].get("avg_frame_rate") or vstreams[0].get("r_frame_rate") or "30/1")
+                            num, den = (fr_str.split("/") + ["1"])[:2]
+                            fps_val = float(num) / max(1.0, float(den))
+                            if fps_val > 35.0:
+                                fps_args = ["-r", "30"]
+                                logger.info(f"Cloud fast-mode: normalizing {fps_val:.1f}fps source -> 30fps CFR")
+                except Exception:
+                    pass
+            common_tail = fps_args + ["-pix_fmt", "yuv420p"] + audio_args + ["-movflags", "+faststart"] + self._vcodec_args()
 
             if profile == "logo_only":
                 # ULTRA-FAST LOSSLESS-GRADE PATH for Parties / Culture / Concerts:
@@ -513,7 +551,7 @@ class VideoCompositor:
             if "_COMPOSITOR_FFMPEG_LOCK" not in globals():
                 _COMPOSITOR_FFMPEG_LOCK = _th.Lock()
             with _COMPOSITOR_FFMPEG_LOCK:
-                result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=240)
+                result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=360)
             if result.returncode != 0:
                 logger.error(f"FFmpeg error: {result.stderr[-2000:]}")
                 return None
