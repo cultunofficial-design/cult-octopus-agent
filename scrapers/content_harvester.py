@@ -336,6 +336,23 @@ class ContentHarvester:
         from concurrent.futures import ThreadPoolExecutor
         from scrapers.apify_harvester import ApifyBatchedHarvester, extract_shortcode_from_url
 
+        # Always unroll Instagram /share/... links (including cloud-IP /accounts/login/?next= redirects)
+        # BEFORE Tier 1/2/3 so Apify and yt-dlp always receive a canonical /reel/{sc}/ or /p/{sc}/ URL.
+        if source_url and ("/share/" in source_url or "instagr.am" in source_url.lower()):
+            try:
+                from scrapers.universal_harvester import UniversalContentHarvester
+                unrolled = UniversalContentHarvester.unroll_url(source_url)
+                if unrolled and unrolled != source_url:
+                    logger.info(f"3-Tier Downloader unrolled {source_url} -> {unrolled}")
+                    source_url = unrolled
+            except Exception as u_exc:
+                logger.debug(f"3-Tier unroll skipped: {u_exc}")
+        elif source_url and "instagram.com" in source_url.lower():
+            sc_norm = extract_shortcode_from_url(source_url)
+            if sc_norm:
+                kind_norm = "p" if "/p/" in source_url else "reel"
+                source_url = f"https://www.instagram.com/{kind_norm}/{sc_norm}/"
+
         harvester = apify_harvester or ApifyBatchedHarvester()
         cid = custom_id or extract_shortcode_from_url(source_url) or f"media_{abs(hash(source_url)) % 100000}"
 
@@ -451,8 +468,9 @@ class ContentHarvester:
             yt_res["tier"] = "tier2_ytdlp"
             return yt_res
 
-        # Tier 2B: Cookie-free anonymous Instagram embed fallback for public single-photo/post shares
-        if "instagram.com" in source_url:
+        # Tier 2B: Cookie-free anonymous Instagram embed fallback ONLY for single-photo /p/ posts
+        # (NEVER for /reel/ videos — otherwise it would grab the cover JPG instead of letting Tier 3 Apify fetch the MP4!)
+        if "instagram.com" in source_url and "/reel/" not in source_url and "/reels/" not in source_url:
             sc = extract_shortcode_from_url(source_url)
             if sc:
                 try:

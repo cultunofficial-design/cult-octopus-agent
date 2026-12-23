@@ -770,6 +770,13 @@ class OctopusTelegramBot:
         download_err_detail = None
         if source_url and source_url.strip():
             clean_url = source_url.strip()
+            # Unroll mobile /share/... links first (cloud-IP safe) so 3-Tier & Apify always see /reel/{sc}/ or /p/{sc}/
+            if "/share/" in clean_url or "instagr.am" in clean_url.lower():
+                try:
+                    from scrapers.universal_harvester import UniversalContentHarvester
+                    clean_url = UniversalContentHarvester.unroll_url(clean_url)
+                except Exception:
+                    pass
             # LEFT LAYER: For Instagram links, try our 3-Tier Downloader first (Apify CDN Cache ->
             # open-source yt-dlp multi-slide .mp4 Carousel & Reel -> Apify single-post fallback)
             if "instagram.com" in clean_url.lower():
@@ -963,7 +970,32 @@ class OctopusTelegramBot:
         source_desc = dl.get("description", "") or dl.get("title", "")
         highlight_word = session.get("highlight_word")
         multi_dance_packages = []
-        if is_raw:
+        is_party_logo = (
+            (_tech_plugin is not None and getattr(_tech_plugin, "plugin_id", "") == "party_culture_logo")
+            or niche_id in ("clubbing", "clubbing_branded", "parties", "party", "nightlife", "culture", "party_culture", "concerts", "concert", "concert_tag", "live_music")
+        )
+        party_first_comments: Dict[str, str] = {}
+        if is_party_logo:
+            from processors.party_culture_plugin import party_culture_plugin
+            from renderers.niche_templates import get_template_for_niche
+            from processors.ai_enricher import AIEnricher
+            _party_tpl = get_template_for_niche(niche_id)
+            hook = ""
+            caption = party_culture_plugin.build_caption(
+                raw_caption=source_desc,
+                source_username=(clean_handle if clean_handle != "curated_source" else ""),
+                account={**target_accs[0], "niche_id": niche_id},
+                template=_party_tpl,
+            )
+            for _pa in target_accs:
+                _ph = _pa.get("handle") or f"@{_pa['id']}"
+                party_first_comments[_pa["id"]] = AIEnricher.generate_first_comment_prompt(
+                    headline=source_desc[:90] or f"{n_title} vibe",
+                    caption=caption,
+                    niche_id=niche_id,
+                    account_handle=_ph,
+                )
+        elif is_raw:
             from processors.ai_enricher import AIEnricher
             enricher = AIEnricher()
             multi_dance_packages = enricher.generate_multi_account_dance_package(
@@ -1051,11 +1083,16 @@ class OctopusTelegramBot:
                     caption = f"{hook}\n\n👉 Follow {primary_handle} for daily updates!\n\n#reels #viral"
 
         s2 = f"✅ <b>2. Synchronize Bio:</b> Viral Caption &amp; {_html.escape(primary_handle)} CTA Ready"
-        s3 = f"⏳ <b>3. Editing:</b> Rendering 1080p HD Reel ({'Raw HD · Unique Hashes' if is_raw else 'NVENC GPU HD'})..."
+        edit_mode_label = (
+            "Clean 9:16 + Niche Logo Watermark"
+            if is_party_logo
+            else ("Raw HD · Unique Hashes" if is_raw else "NVENC GPU HD")
+        )
+        s3 = f"⏳ <b>3. Editing:</b> Rendering 1080p HD Reel ({edit_mode_label})..."
         update_progress(s1, s2, s3, s4)
 
         # =========================================================================
-        # STEP 3: Video Processing (Raw format or Branded template)
+        # STEP 3: Video Processing (Party Logo Watermark, Raw format, or Branded template)
         # =========================================================================
         insert_or_update_reel({
             "id": task_id,
@@ -1069,7 +1106,7 @@ class OctopusTelegramBot:
         })
 
         cached_crop_box = session.get("crop_box")
-        if not is_raw and not cached_crop_box and dl and dl.get("filepath"):
+        if not is_raw and not is_party_logo and not cached_crop_box and dl and dl.get("filepath"):
             try:
                 from processors.video_vision import VideoVisionInspector
                 b = VideoVisionInspector.detect_active_video_bounds(dl["filepath"])
@@ -1080,30 +1117,63 @@ class OctopusTelegramBot:
                 logger.warning(f"Bounds detection in Telegram execution skipped: {be}")
 
         rendered_paths: Dict[str, str] = {}
-        def _render_acc_worker(item):
-            idx, acc = item
-            acc_hook = (
-                multi_dance_packages[idx]["hook_text"]
-                if (multi_dance_packages and idx < len(multi_dance_packages))
-                else hook
-            )
-            r_path = self.fanout.generate_account_customized_reel(
-                raw_video_path=dl["filepath"],
-                hook_text=acc_hook,
-                account=acc,
-                task_id=task_id,
-                account_index=idx,
-                highlight_word=highlight_word,
-                crop_box=cached_crop_box
-            )
-            return acc["id"], r_path or str(dl["filepath"])
+        if is_party_logo:
+            # Render ONCE with the niche's saved transparent CULT logo and reuse across sibling pages
+            # sharing the same logo (ultra-fast and 512MB Render safe!)
+            from processors.party_culture_plugin import party_culture_plugin
+            from renderers.niche_templates import get_template_for_niche
+            _party_tpl = get_template_for_niche(niche_id)
+            shared_logo_render: Optional[str] = None
+            for idx, acc in enumerate(target_accs):
+                has_custom_acc_logo = bool(acc.get("logo_path") and Path(str(acc["logo_path"])).exists())
+                if shared_logo_render and not has_custom_acc_logo and Path(shared_logo_render).exists():
+                    rendered_paths[acc["id"]] = shared_logo_render
+                    continue
+                p_res = party_culture_plugin.process_reel(
+                    video_path=dl["filepath"],
+                    account={**acc, "niche_id": niche_id},
+                    template=_party_tpl,
+                    context={
+                        "task_id": task_id,
+                        "raw_caption": source_desc,
+                        "source_username": (clean_handle if clean_handle != "curated_source" else ""),
+                        "output_dir": str(settings.OUTPUT_DIR),
+                        "output_filename": f"{task_id}_{acc['id']}.mp4",
+                    },
+                )
+                out_mp4 = p_res.get("reel_path") or str(dl["filepath"])
+                rendered_paths[acc["id"]] = out_mp4
+                if not has_custom_acc_logo and Path(out_mp4).exists():
+                    shared_logo_render = out_mp4
+        else:
+            def _render_acc_worker(item):
+                idx, acc = item
+                acc_hook = (
+                    multi_dance_packages[idx]["hook_text"]
+                    if (multi_dance_packages and idx < len(multi_dance_packages))
+                    else hook
+                )
+                r_path = self.fanout.generate_account_customized_reel(
+                    raw_video_path=dl["filepath"],
+                    hook_text=acc_hook,
+                    account=acc,
+                    task_id=task_id,
+                    account_index=idx,
+                    highlight_word=highlight_word,
+                    crop_box=cached_crop_box
+                )
+                return acc["id"], r_path or str(dl["filepath"])
 
-        worker_count = min(4, max(1, len(target_accs)))
-        with ThreadPoolExecutor(max_workers=worker_count) as pool:
-            for acc_id, r_path in pool.map(_render_acc_worker, enumerate(target_accs)):
-                rendered_paths[acc_id] = r_path
+            worker_count = 1 if (os.getenv("RENDER") or os.getenv("IS_RENDER")) else min(4, max(1, len(target_accs)))
+            with ThreadPoolExecutor(max_workers=worker_count) as pool:
+                for acc_id, r_path in pool.map(_render_acc_worker, enumerate(target_accs)):
+                    rendered_paths[acc_id] = r_path
 
-        v_ready_label = "1080×1920 HD Ready (Raw · Unique Hashes)" if is_raw else "1080×1920 HD Transcoded (NVENC GPU)"
+        v_ready_label = (
+            "1080×1920 HD Ready (Clean 9:16 + CULT Logo)"
+            if is_party_logo
+            else ("1080×1920 HD Ready (Raw · Unique Hashes)" if is_raw else "1080×1920 HD Transcoded (NVENC GPU)")
+        )
         s3 = f"✅ <b>3. Editing:</b> {v_ready_label}"
         s4 = f"⏳ <b>4. Publishing to Instagram:</b> Feed Reel + Story ({_html.escape(target_desc)})\n   {self.render_green_bar(1)}"
         update_progress(s1, s2, s3, s4)
@@ -1123,7 +1193,16 @@ class OctopusTelegramBot:
             h_clean = acc.get("handle", "")
             if not h_clean.startswith("@"):
                 h_clean = f"@{h_clean}"
-            if is_raw:
+            if is_party_logo:
+                from processors.party_culture_plugin import party_culture_plugin
+                from renderers.niche_templates import get_template_for_niche
+                per_account_captions[acc["id"]] = party_culture_plugin.build_caption(
+                    raw_caption=source_desc,
+                    source_username=(clean_handle if clean_handle != "curated_source" else ""),
+                    account={**acc, "niche_id": niche_id},
+                    template=get_template_for_niche(niche_id),
+                )
+            elif is_raw:
                 if multi_dance_packages and a_idx < len(multi_dance_packages):
                     per_account_captions[acc["id"]] = multi_dance_packages[a_idx]["full_caption"]
                 else:
@@ -1208,6 +1287,24 @@ class OctopusTelegramBot:
                 auto_share_to_story=should_story,
                 on_account_progress=_on_single_acc_progress
             )
+
+            # Auto-post niche-native first comment for live party/concert/culture reels
+            if (
+                pub_res.get("success")
+                and not should_dry_run
+                and is_party_logo
+                and pub_res.get("media_id")
+                and party_first_comments.get(acc["id"])
+            ):
+                try:
+                    from publisher.meta_graph_api import MetaReelsPublisher
+                    _fc_pub = MetaReelsPublisher(
+                        ig_user_id=acc.get("ig_user_id"),
+                        access_token=acc.get("access_token"),
+                    )
+                    _fc_pub.post_first_comment(str(pub_res["media_id"]), party_first_comments[acc["id"]])
+                except Exception as _fc_err:
+                    logger.debug(f"Auto first-comment skipped for {acc.get('handle')}: {_fc_err}")
 
             with lock:
                 publish_results.append(pub_res)

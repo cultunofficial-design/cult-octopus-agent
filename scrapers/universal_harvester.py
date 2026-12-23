@@ -37,22 +37,81 @@ class UniversalContentHarvester:
 
     @classmethod
     def unroll_url(cls, url: str) -> str:
+        from urllib.parse import unquote
         clean_url = url.strip()
         shortlink_domains = ["youtu.be", "t.co", "bit.ly", "tinyurl.com", "vm.tiktok.com", "vt.tiktok.com"]
         parsed = urlparse(clean_url)
         domain = parsed.netloc.lower()
 
+        def _extract_canonical_ig(candidate: str) -> Optional[str]:
+            if not candidate:
+                return None
+            # Recover /reel/<sc>/ or /p/<sc>/ even if Instagram redirected a cloud IP to /accounts/login/?next=...
+            p_cand = urlparse(candidate)
+            qs = parse_qs(p_cand.query)
+            to_check = [candidate]
+            if "next" in qs and qs["next"]:
+                nxt = unquote(qs["next"][0])
+                to_check.insert(0, f"https://www.instagram.com{nxt}" if nxt.startswith("/") else nxt)
+            for item in to_check:
+                m = re.search(r"/(reel|reels|p|tv)/([A-Za-z0-9_-]{6,20})", item)
+                if m:
+                    kind = "reel" if m.group(1) in ("reel", "reels") else m.group(1)
+                    return f"https://www.instagram.com/{kind}/{m.group(2)}/"
+            return None
+
         if any(short in domain for short in shortlink_domains) or "/t/" in parsed.path or "/share/" in parsed.path:
+            # 1. Step-by-step Location inspection (catches /share/ -> /reel/ BEFORE cloud-IP login redirect)
+            if "/share/" in parsed.path and ("instagram.com" in domain or "instagr.am" in domain):
+                for ua in (
+                    "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+                    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                ):
+                    try:
+                        cur = clean_url
+                        for _ in range(6):
+                            r_hop = requests.get(cur, headers={"User-Agent": ua}, allow_redirects=False, timeout=8)
+                            loc = r_hop.headers.get("Location") or r_hop.headers.get("location") or ""
+                            if loc:
+                                if loc.startswith("/"):
+                                    loc = f"https://www.instagram.com{loc}"
+                                ig_canon = _extract_canonical_ig(loc)
+                                if ig_canon:
+                                    logger.info(f"Unrolled IG share link {clean_url} -> {ig_canon}")
+                                    return ig_canon
+                                cur = loc
+                                continue
+                            # Check og:url / canonical in HTML response when crawler UA gets 200
+                            if r_hop.status_code == 200 and r_hop.text:
+                                m_og = re.search(r'https://www\.instagram\.com/(?:reel|p|tv)/[A-Za-z0-9_-]{6,20}/?', r_hop.text)
+                                if m_og:
+                                    ig_canon = _extract_canonical_ig(m_og.group(0))
+                                    if ig_canon:
+                                        logger.info(f"Unrolled IG share link via HTML {clean_url} -> {ig_canon}")
+                                        return ig_canon
+                            break
+                    except Exception as e:
+                        logger.debug(f"IG share hop unroll error ({ua[:20]}): {e}")
+
             try:
                 res = requests.head(clean_url, headers={"User-Agent": "Mozilla/5.0"}, allow_redirects=True, timeout=8)
-                if res.url and res.url != clean_url and "/share/" not in urlparse(res.url).path:
+                ig_canon = _extract_canonical_ig(res.url)
+                if ig_canon:
+                    logger.info(f"Unrolled shortlink {clean_url} -> {ig_canon}")
+                    return ig_canon
+                if res.url and res.url != clean_url and "/share/" not in urlparse(res.url).path and "/accounts/login" not in urlparse(res.url).path:
                     logger.info(f"Unrolled shortlink {clean_url} -> {res.url}")
                     return res.url
             except Exception as e:
                 logger.debug(f"Shortlink HEAD unroll error for {clean_url}: {e}")
             try:
                 with requests.get(clean_url, headers={"User-Agent": "Mozilla/5.0"}, allow_redirects=True, stream=True, timeout=10) as res_get:
-                    if res_get.url and res_get.url != clean_url:
+                    ig_canon = _extract_canonical_ig(res_get.url)
+                    if ig_canon:
+                        logger.info(f"Unrolled share link {clean_url} -> {ig_canon}")
+                        return ig_canon
+                    if res_get.url and res_get.url != clean_url and "/accounts/login" not in urlparse(res_get.url).path:
                         logger.info(f"Unrolled share link {clean_url} -> {res_get.url}")
                         return res_get.url
             except Exception as e:
